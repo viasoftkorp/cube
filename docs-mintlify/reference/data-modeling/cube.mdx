@@ -663,8 +663,8 @@ for an older value.
 Until the group has been fully refreshed once, queries read the latest tables
 of each of its pre-aggregations as usual. After you change a pre-aggregation's
 definition, queries read that pre-aggregation's latest tables until all of its
-partitions are rebuilt. Queries also read the latest tables
-once the group's record expires: it lasts for
+partitions are rebuilt. Queries also read the latest tables once the group's
+record expires: it lasts for
 [`CUBEJS_TOUCH_PRE_AGG_TIMEOUT`](/reference/configuration/environment-variables#cubejs_touch_pre_agg_timeout)
 after the last refresh worker run that checked the whole group without an
 error.
@@ -672,11 +672,19 @@ error.
 Rows of a partition that isn't among the group's recorded tables are left out
 of query results, with no error: a query over only such partitions returns no
 rows, and a query that also covers recorded partitions returns only their rows.
-This happens to a partition added since the
-group's tables were last recorded, such as a new day or month, until a refresh
-worker run builds it for the group's recorded `refresh_key` value. Once the
-group's `refresh_key` has changed, a new partition is served only after the
-whole group is refreshed for the new value.
+This happens to a partition added since the group's tables were last recorded,
+such as a new day or month, until a refresh worker run builds it for the
+group's recorded `refresh_key` value. Once the group's `refresh_key` has
+changed, a new partition is served only after the whole group is refreshed for
+the new value.
+
+Cube records one set of tables per group, time zone and
+[`pre_aggregations_schema`](/reference/configuration/config#pre_aggregations_schema).
+When the pre-aggregations of a group are built from different SQL for
+different tenants, give each tenant its own `pre_aggregations_schema` or
+[`context_to_orchestrator_id`](/reference/configuration/config#context_to_orchestrator_id):
+tenants that share both keep replacing each other's record, so their queries
+can mix tables refreshed at different times.
 
 <CodeGroup>
 

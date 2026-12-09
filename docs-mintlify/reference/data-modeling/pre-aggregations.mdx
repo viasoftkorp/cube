@@ -1445,9 +1445,9 @@ Only `rollup` and `original_sql` pre-aggregations with
 Streaming pre-aggregations, such as those on a ksqlDB data source, can't. A
 `rollup_join` can't join a refresh group, but the rollups it references can.
 Rollups in different data sources need separate groups, so a `rollup_join`
-across data sources can still pair tables refreshed at different times. Queries served
-through a `rollup_lambda` don't read from refresh groups, even when the rollups
-it references belong to one.
+across data sources can still pair tables refreshed at different times.
+Queries served through a `rollup_lambda` don't read from refresh groups, even
+when the rollups it references belong to one.
 
 <CodeGroup>
 
