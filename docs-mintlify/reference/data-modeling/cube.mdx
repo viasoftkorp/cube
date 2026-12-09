@@ -679,13 +679,17 @@ group's recorded `refresh_key` value. Once the group's `refresh_key` has
 changed, a new partition is served only after the whole group is refreshed for
 the new value.
 
-Cube records one set of tables per group, time zone and
-[`pre_aggregations_schema`](/reference/configuration/config#pre_aggregations_schema).
-When the pre-aggregations of a group are built from different SQL for
-different tenants, give each tenant its own `pre_aggregations_schema` or
-[`context_to_orchestrator_id`](/reference/configuration/config#context_to_orchestrator_id):
-tenants that share both keep replacing each other's record, so their queries
-can mix tables refreshed at different times.
+Cube records one set of tables per group, time zone,
+[`pre_aggregations_schema`](/reference/configuration/config#pre_aggregations_schema)
+and pre-aggregation orchestrator id: the one
+[`context_to_pre_aggregation_orchestrator_id`](/reference/configuration/config#context_to_pre_aggregation_orchestrator_id)
+returns, or
+[`context_to_orchestrator_id`](/reference/configuration/config#context_to_orchestrator_id)
+when it isn't set. When the pre-aggregations of a group are built from
+different SQL for different tenants, give each tenant its own
+`pre_aggregations_schema` or pre-aggregation orchestrator id: tenants that
+share both keep replacing each other's record, so their queries can mix tables
+refreshed at different times.
 
 <CodeGroup>
 
