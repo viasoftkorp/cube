@@ -654,6 +654,11 @@ run of the refresh worker, Cube records which tables the group serves in the
 - Once the group's `refresh_key` changes, queries keep reading the tables
   recorded for its previous value until the whole group is refreshed.
 
+Choose a group `refresh_key` that changes less often than a refresh of the
+whole group takes. If it changes again before every pre-aggregation of the
+group is refreshed for the same value, queries keep reading the tables recorded
+for an older value.
+
 Until the group has been fully refreshed once, queries read the latest tables
 of each of its pre-aggregations as usual. After you change a pre-aggregation's
 definition, queries read that pre-aggregation's latest tables until all of its

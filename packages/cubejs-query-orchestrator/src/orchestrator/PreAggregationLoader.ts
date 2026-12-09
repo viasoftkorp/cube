@@ -541,14 +541,6 @@ export class PreAggregationLoader {
   }
 
   protected async executeInQueue(invalidationKeys: InvalidationKeys, priority: QueuePriority, newVersionEntry: VersionEntry) {
-    const { refreshGroup } = this.preAggregation;
-    if (refreshGroup) {
-      // The group's refresh keys come last
-      await this.preAggregations.setRefreshGroupTableKeyValues(
-        this.targetTableName(newVersionEntry),
-        invalidationKeys.slice(invalidationKeys.length - refreshGroup.invalidateKeyQueries.length),
-      );
-    }
     const queue = await this.preAggregations.getQueue(this.preAggregation.dataSource);
     return queue.executeInQueue(
       'query',
@@ -631,6 +623,16 @@ export class PreAggregationLoader {
 
     return cancelCombinator(
       async (saveCancelFn: SaveCancelFn) => {
+        const { refreshGroup } = this.preAggregation;
+        if (refreshGroup) {
+          // Written by the build itself: queued callers share one build, each with its own table name.
+          // The group's refresh keys come last.
+          await this.preAggregations.setRefreshGroupTableKeyValues(
+            targetTableName,
+            invalidationKeys.slice(invalidationKeys.length - refreshGroup.invalidateKeyQueries.length),
+          );
+        }
+
         await this.reportBuildStatus(targetTableName, {
           status: 'building',
           startedAt: new Date().getTime(),

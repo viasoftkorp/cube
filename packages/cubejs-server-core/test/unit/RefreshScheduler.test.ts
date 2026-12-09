@@ -465,6 +465,11 @@ class MockDriver extends BaseDriver {
 
   protected queryDelay: number = 10;
 
+  // Extra delay of the queries that match, such as the build of one pre-aggregation
+  public slowQueryPattern: RegExp | null = null;
+
+  public slowQueryDelay: number = 0;
+
   private schema: any;
 
   public shouldFailQuery: boolean = false;
@@ -492,7 +497,8 @@ class MockDriver extends BaseDriver {
     }
 
     let promise: any = Promise.resolve([query]);
-    promise = promise.then((res: unknown) => new Promise(resolve => setTimeout(() => resolve(res), this.queryDelay)));
+    const delay = this.queryDelay + (this.slowQueryPattern && query.match(this.slowQueryPattern) ? this.slowQueryDelay : 0);
+    promise = promise.then((res: unknown) => new Promise(resolve => setTimeout(() => resolve(res), delay)));
 
     if (query.includes('sql_cube_refresh')) {
       promise = promise.then(() => [{ refresh_key: 'sql-key' }]);
@@ -826,7 +832,24 @@ describe('Refresh Scheduler', () => {
       (await snapshot())!.preAggregations,
     );
 
-    await refresh();
+    // Only tables that are built record their group key values, however many queries wait for a build
+    const recordKeyValues = jest.spyOn(preAggregations, 'setRefreshGroupTableKeyValues');
+    mockDriver.slowQueryPattern = /CREATE TABLE stb_pre_aggregations\.returns_total/;
+    mockDriver.slowQueryDelay = 1000;
+
+    try {
+      const running = refresh();
+
+      while (!mockDriver.executedQueries.some(q => mockDriver.slowQueryPattern!.test(q))) {
+        await mockDriver.delay(10);
+      }
+      await Promise.all([servedTables(), servedTables()]);
+      await running;
+      expect(R.uniq(recordKeyValues.mock.calls.map(([table]) => table)).sort()).toEqual([...mockDriver.tables].sort());
+    } finally {
+      recordKeyValues.mockRestore();
+      mockDriver.slowQueryPattern = null;
+    }
     const first = await snapshotTables();
     expect(Object.keys(first).sort()).toEqual([
       'stb_pre_aggregations.orders_daily',
