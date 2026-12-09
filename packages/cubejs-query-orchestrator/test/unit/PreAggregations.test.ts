@@ -2355,6 +2355,38 @@ describe('PreAggregations', () => {
         expect(loadAll.mock.calls[0][0].preAggregations).toEqual([daily]);
         expect(snapshot?.preAggregations['stb_pre_aggregations.orders_daily'].partitions.map(p => p.targetTableName))
           .toEqual(['stb_pre_aggregations.orders_daily_c_s_1']);
+        // A table the group serves keeps the record of its group key values
+        expect(await preAggregations.getRefreshGroupTableKeyValues('stb_pre_aggregations.orders_daily_c_s_1'))
+          .toEqual([[{ refresh_key: 2 }]]);
+      } finally {
+        loadAll.mockRestore();
+      }
+    });
+
+    test('keeps a snapshot another worker wrote while the partitions were checked', async () => {
+      const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [['SELECT 1', []]] } });
+      const key = preAggregations.refreshGroupSnapshotKey(daily);
+      const newer: RefreshGroupSnapshot = { refreshKeyValues: [[{ refresh_key: 3 }]], updatedAt: 0, preAggregations: {} };
+      const loadAll = jest.spyOn(preAggregations, 'loadAllPreAggregationsIfNeeded').mockImplementation(async ({ preAggregations: list }) => {
+        // Another worker finishes its update meanwhile
+        newer.updatedAt = new Date().getTime() + 1;
+        await preAggregations.setRefreshGroupSnapshot(key, newer);
+        return {
+          preAggregationsTablesToTempTables: list.map(p => [p.tableName, {
+            targetTableName: `${p.tableName}_c_s_1`,
+            refreshKeyValues: [[{ refresh_key: 2 }]],
+            lastUpdatedAt: 1,
+            buildRangeEnd: '2024-01-28T23:59:59.999',
+            versionStatus: 'done',
+          }]),
+          values: null,
+        };
+      });
+
+      try {
+        expect(await preAggregations.updateRefreshGroupSnapshot([{ preAggregation: daily, partitions: [[daily]] }], 'stale'))
+          .toEqual(newer);
+        expect(await preAggregations.getRefreshGroupSnapshot(key)).toEqual(newer);
       } finally {
         loadAll.mockRestore();
       }

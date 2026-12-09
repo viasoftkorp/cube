@@ -399,6 +399,9 @@ export class PreAggregations {
 
   private readonly touchCache: LRUCache<string, true>;
 
+  // Tables whose group key values were recorded lately, so a snapshot step doesn't write them again
+  protected readonly refreshGroupTableKeyTouchCache: LRUCache<string, true>;
+
   protected refreshActiveMarkedAt: number = 0;
 
   public constructor(
@@ -437,6 +440,12 @@ export class PreAggregations {
       updateAgeOnGet: false
     });
     this.touchCache = new LRUCache({
+      max: getEnv('touchPreAggregationCacheMaxCount'),
+      ttl: getEnv('touchPreAggregationCacheMaxAge') * 1000,
+      allowStale: false,
+      updateAgeOnGet: false
+    });
+    this.refreshGroupTableKeyTouchCache = new LRUCache({
       max: getEnv('touchPreAggregationCacheMaxCount'),
       ttl: getEnv('touchPreAggregationCacheMaxAge') * 1000,
       allowStale: false,
@@ -511,6 +520,25 @@ export class PreAggregations {
     );
   }
 
+  /**
+   * Keeps the record of a table the group serves, or may switch to, as long as the table lasts:
+   * written at build, it would otherwise expire while the table is still in use.
+   */
+  protected async touchRefreshGroupTableKeyValues(targetTableName: string, refreshKeyValues: unknown[]): Promise<void> {
+    if (this.refreshGroupTableKeyTouchCache.has(targetTableName)) {
+      return;
+    }
+    this.refreshGroupTableKeyTouchCache.set(targetTableName, true);
+
+    try {
+      await this.setRefreshGroupTableKeyValues(targetTableName, refreshKeyValues);
+    } catch (e: unknown) {
+      this.refreshGroupTableKeyTouchCache.delete(targetTableName);
+
+      throw e;
+    }
+  }
+
   public async getRefreshGroupTableKeyValues(targetTableName: string): Promise<unknown[] | null> {
     return await this.queryCache.getCacheDriver().get(this.refreshGroupTableKey(targetTableName)) || null;
   }
@@ -542,6 +570,8 @@ export class PreAggregations {
     const key = this.refreshGroupSnapshotKey(first);
     const groupKeyCount = first.refreshGroup.invalidateKeyQueries.length;
 
+    // Checks take a while: a snapshot another worker writes meanwhile is based on newer ones
+    const checkedAt = new Date().getTime();
     const loadCacheByDataSource: Record<string, PreAggregationLoadCache> = {};
     const resolved = await Promise.all(members.map(async ({ preAggregation, partitions }) => ({
       preAggregation,
@@ -566,11 +596,15 @@ export class PreAggregations {
           lastUpdatedAt: built.lastUpdatedAt,
         });
         if (result.versionStatus === 'done') {
+          await this.touchRefreshGroupTableKeyValues(result.targetTableName, groupKeyValues);
           return { tableName: target.tableName, groupKeyValues, built: { groupKeyValues, partition: partition(result) } };
         }
         // Its own refresh keys may have changed since the newest table was built for the group's
         const builtGroupKeyValues = result.latestBuilt &&
           await this.getRefreshGroupTableKeyValues(result.latestBuilt.targetTableName);
+        if (builtGroupKeyValues) {
+          await this.touchRefreshGroupTableKeyValues(result.latestBuilt!.targetTableName, builtGroupKeyValues);
+        }
         return {
           tableName: target.tableName,
           groupKeyValues,
@@ -579,43 +613,55 @@ export class PreAggregations {
       }))),
     })));
 
-    const existing = await this.getRefreshGroupSnapshot(key);
-    const all = resolved.flatMap(member => member.partitions);
-    // Every partition's newest table built for the same value, even one the group's refresh keys
-    // have moved on from: a group rebuilt slower than its key changes still moves forward
-    const complete = all.length > 0 && all.every(p => p.built && R.equals(p.built.groupKeyValues, all[0].built?.groupKeyValues));
-    const refreshKeyValues = complete ? all[0].built!.groupKeyValues : existing?.refreshKeyValues;
+    let result: RefreshGroupSnapshot | null = null;
+    // One worker at a time reads and writes a group's snapshot. A worker that finds it locked
+    // leaves it to the one holding the lock.
+    await this.queryCache.withLock(key, 60, async () => {
+      const existing = await this.getRefreshGroupSnapshot(key);
+      if (existing && existing.updatedAt > checkedAt) {
+        result = existing;
+        return;
+      }
 
-    let snapshot: RefreshGroupSnapshot | null = existing;
-    if (refreshKeyValues) {
-      snapshot = {
-        refreshKeyValues,
-        updatedAt: new Date().getTime(),
-        preAggregations: Object.fromEntries(resolved.flatMap(({ preAggregation, partitions }) => {
-          const structureVersion = getStructureVersion(preAggregation);
-          const previous = existing?.preAggregations[preAggregation.tableName];
-          const sameStructure = previous?.structureVersion === structureVersion;
-          const current = partitions.map(({ tableName, built }) => (
-            built && R.equals(built.groupKeyValues, refreshKeyValues)
-              ? built.partition
-              : sameStructure && previous.partitions.find(p => p.tableName === tableName)
-          ));
-          if (!sameStructure && !current.every(Boolean)) {
-            // A new structure enters the snapshot once every partition is built. Until then the
-            // previous structure's entry stays, which can't serve it, so queries load as usual.
-            return previous ? [[preAggregation.tableName, previous]] : [];
-          }
-          return [[preAggregation.tableName, { structureVersion, partitions: current.filter(Boolean) }]];
-        })),
-      };
-    }
+      const all = resolved.flatMap(member => member.partitions);
+      // Every partition's newest table built for the same value, even one the group's refresh keys
+      // have moved on from: a group rebuilt slower than its key changes still moves forward
+      const complete = all.length > 0 && all.every(p => p.built && R.equals(p.built.groupKeyValues, all[0].built?.groupKeyValues));
+      const refreshKeyValues = complete ? all[0].built!.groupKeyValues : existing?.refreshKeyValues;
 
-    if (snapshot) {
-      // Written even when unchanged, as it expires once the scheduler stops writing it
-      await this.setRefreshGroupSnapshot(key, snapshot);
-    }
+      let snapshot: RefreshGroupSnapshot | null = existing;
+      if (refreshKeyValues) {
+        snapshot = {
+          refreshKeyValues,
+          updatedAt: new Date().getTime(),
+          preAggregations: Object.fromEntries(resolved.flatMap(({ preAggregation, partitions }) => {
+            const structureVersion = getStructureVersion(preAggregation);
+            const previous = existing?.preAggregations[preAggregation.tableName];
+            const sameStructure = previous?.structureVersion === structureVersion;
+            const current = partitions.map(({ tableName, built }) => (
+              built && R.equals(built.groupKeyValues, refreshKeyValues)
+                ? built.partition
+                : sameStructure && previous.partitions.find(p => p.tableName === tableName)
+            ));
+            if (!sameStructure && !current.every(Boolean)) {
+              // A new structure enters the snapshot once every partition is built. Until then the
+              // previous structure's entry stays, which can't serve it, so queries load as usual.
+              return previous ? [[preAggregation.tableName, previous]] : [];
+            }
+            return [[preAggregation.tableName, { structureVersion, partitions: current.filter(Boolean) }]];
+          })),
+        };
+      }
 
-    return snapshot;
+      if (snapshot) {
+        // Written even when unchanged, as it expires once the scheduler stops writing it
+        await this.setRefreshGroupSnapshot(key, snapshot);
+      }
+
+      result = snapshot;
+    });
+
+    return result;
   }
 
   /**
