@@ -44,19 +44,26 @@ create one in a workbook report:
 - Or, once the workbook has a parameter or the report's SQL uses a `:name`,
   click **+** in the **Parameters** section of the left pane.
 
+The **Parameters** section lists each parameter by its title, with its `:name`
+next to it, or by `:name` alone when it has no title. Hover over a row to see
+the parameter's title, `:name` and description. Click the section's header to
+collapse or expand it.
+
 The **Create parameter** panel has these fields:
 
 | Field | Description |
 |---|---|
 | **Identifier** | The name you write in SQL after a colon, such as `start_date`. Letters, digits and underscores, not starting with a digit, up to 63 characters. Two parameters can't have identifiers that differ only in case. |
-| **Title** | Optional. Shown instead of `:name` in the left pane, on the report's chip and in a dashboard filter. |
-| **Description** | Optional. Shown on the chip's popover. |
+| **Title** | Optional. Shown next to `:name` in the left pane, and instead of `:name` on the report's chip and in a dashboard filter. |
+| **Description** | Optional. Shown on the chip's popover and when you hover over the parameter's row in the left pane. |
 | **Type** | **String**, **Number**, **Date**, **Boolean** or **SQL expression**. See [Types](#types). |
 | **Default value** | The value a report uses until it sets its own. Up to 1000 characters. Only a **String** default can be empty. |
 
 Click **Create** to save it. **Create** stays disabled while the default isn't
 a valid value for the type, or is longer than 1000 characters (*Must be 1000
 characters or fewer*).
+
+{/* TODO: screenshot — retake: Create parameter panel beside the data pane, with the Minimum orders :min_orders and Start date :start_date rows in the Parameters section */}
 
 <Frame>
   <img
@@ -183,7 +190,7 @@ Write `:name` anywhere the SQL takes a value: in a `WHERE` or `HAVING`
 condition, in `LIMIT`, in a select expression, or inside a CTE. Parameters work
 in reports built on a semantic view and in [advanced semantic
 queries][ref-advanced-queries]. [Edit the Semantic SQL][ref-edit-sql] to add
-one. The editor highlights each placeholder.
+one.
 
 ```sql
 SELECT
@@ -194,6 +201,12 @@ GROUP BY 1
 ORDER BY 2 DESC
 LIMIT :top_customers
 ```
+
+The editor highlights each placeholder. Hover over one to see the parameter's
+title, its type and the value the report runs with, such as *Number · runs with
+“50”*. A `:name` that the workbook doesn't declare shows *Not defined yet*.
+
+{/* TODO: screenshot — Semantic SQL editor with the pointer on :min_orders and its hint showing Minimum orders and Number · runs with “50” */}
 
 - The name is case-sensitive: `:Start` doesn't match a parameter named `start`.
 - A `:name` inside a string literal, a quoted identifier or a comment is left as
@@ -260,6 +273,8 @@ The report saves the value and runs again. **Reset to default** removes the
 report's value, so the report uses the parameter's default again. A chip with
 the report's own value also has a ⋮ menu with **Reset to default**. A report
 uses its own value if it has one, and the default otherwise.
+
+{/* TODO: screenshot — retake: the Minimum orders chip popover with the title, :min_orders and the description on separate lines */}
 
 <Frame>
   <img
