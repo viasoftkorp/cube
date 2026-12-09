@@ -643,9 +643,9 @@ Each group has a `name` and a `refresh_key`, written as the cube's
 group is refreshed when its own refresh key changes, and every pre-aggregation
 of the group is refreshed when the group's `refresh_key` changes. After each
 run of the refresh worker, Cube records which tables the group serves in the
-[cache and queue store](/docs/pre-aggregations/cube-store-architecture#cache-and-queue-store).
-A run that ends while a build is still in progress records them at most once a
-minute:
+[cache and queue store](/docs/pre-aggregations/cube-store-architecture#cache-and-queue-store)
+(a run that ends while a build is still in progress records them at most once
+a minute):
 
 - When every partition of every pre-aggregation of the group has been
   refreshed for the same value of the group's `refresh_key`, queries switch to
