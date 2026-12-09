@@ -587,8 +587,11 @@ export class PreAggregations {
           dryRun: true,
         });
         const [[, result]] = preAggregationsTablesToTempTables;
-        // The group's refresh keys come last
-        const groupKeyValues = result.refreshKeyValues.slice(result.refreshKeyValues.length - groupKeyCount);
+        // The group's refresh keys come last. In the form the cache store gives back, so that they
+        // compare equal to the values recorded for another table, such as a date the driver returns.
+        const groupKeyValues: unknown[] = JSON.parse(JSON.stringify(
+          result.refreshKeyValues.slice(result.refreshKeyValues.length - groupKeyCount)
+        ));
         const partition = (built: Pick<LoadPreAggregationResult, 'targetTableName' | 'lastUpdatedAt' | 'buildRangeEnd'>) => (<RefreshGroupSnapshotPartition>{
           tableName: target.tableName,
           targetTableName: built.targetTableName,
@@ -1073,11 +1076,10 @@ export class PreAggregations {
           },
         );
 
-        // A build or a refresh loads the tables as usual, a query reads the group's snapshot. So
-        // does a pre-aggregation another one is built from: a build never reads the snapshot's tables.
-        const servedFromRefreshGroup = p.refreshGroup && !p.expandedPartition && !p.rollupLambdaId &&
-          !queryBody.scheduledRefresh && !queryBody.isJob && !queryBody.forceBuildPreAggregations &&
-          !this.isBuildDependency(preAggregations, i);
+        // Builds, and pre-aggregations a later one is built from, never read snapshot tables
+        const readsForBuild = queryBody.scheduledRefresh || queryBody.isJob || queryBody.forceBuildPreAggregations ||
+          this.isBuildDependency(preAggregations, i);
+        const servedFromRefreshGroup = p.refreshGroup && !p.expandedPartition && !p.rollupLambdaId && !readsForBuild;
 
         const preAggregationPromise = async () => {
           const loadResult = (

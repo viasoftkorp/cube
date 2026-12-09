@@ -2362,6 +2362,47 @@ describe('PreAggregations', () => {
       }
     });
 
+    test('matches a group key value the driver returns as a date with the one recorded for another table', async () => {
+      const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [['SELECT 1', []]] } });
+      const total = description({
+        tableName: 'stb_pre_aggregations.orders_total',
+        partitionGranularity: undefined,
+        refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [['SELECT 1', []]] },
+      });
+      const groupKey = new Date('2024-01-01T00:00:00.000Z');
+      // As the cache store gives back the record of the newest built table
+      await preAggregations.setRefreshGroupTableKeyValues('stb_pre_aggregations.orders_total_c_s_1', [[{ refresh_key: groupKey.toISOString() }]]);
+      const loadAll = jest.spyOn(preAggregations, 'loadAllPreAggregationsIfNeeded').mockImplementation(async ({ preAggregations: list }) => ({
+        preAggregationsTablesToTempTables: list.map(p => [p.tableName, p.tableName === daily.tableName ? {
+          targetTableName: `${p.tableName}_c_s_1`,
+          refreshKeyValues: [[{ refresh_key: groupKey }]],
+          lastUpdatedAt: 1,
+          buildRangeEnd: '2024-01-28T23:59:59.999',
+          versionStatus: 'done',
+        } : {
+          targetTableName: `${p.tableName}_c_s_2`,
+          refreshKeyValues: [[{ refresh_key: groupKey }]],
+          lastUpdatedAt: 2,
+          buildRangeEnd: '2024-01-28T23:59:59.999',
+          versionStatus: 'outdated',
+          latestBuilt: { targetTableName: `${p.tableName}_c_s_1`, lastUpdatedAt: 1, buildRangeEnd: '2024-01-28T23:59:59.999' },
+        }]),
+        values: null,
+      }));
+
+      try {
+        const snapshot = await preAggregations.updateRefreshGroupSnapshot(
+          [{ preAggregation: daily, partitions: [daily] }, { preAggregation: total, partitions: [total] }],
+          'dates',
+        );
+        expect(snapshot?.refreshKeyValues).toEqual([[{ refresh_key: groupKey.toISOString() }]]);
+        expect(snapshot?.preAggregations['stb_pre_aggregations.orders_total'].partitions.map(p => p.targetTableName))
+          .toEqual(['stb_pre_aggregations.orders_total_c_s_1']);
+      } finally {
+        loadAll.mockRestore();
+      }
+    });
+
     test('keeps a snapshot another worker wrote while the partitions were checked', async () => {
       const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [['SELECT 1', []]] } });
       const key = preAggregations.refreshGroupSnapshotKey(daily);
