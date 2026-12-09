@@ -995,6 +995,40 @@ describe('Refresh Scheduler', () => {
       expect(builtForGroup).toContain(t);
       expect(third['stb_pre_aggregations.orders_daily']).not.toContain(t);
     });
+
+    // A changed structure enters the snapshot only once every partition is built for it. The
+    // snapshot is recorded as if it were built for another structure, and a partition is missing.
+    const cacheDriver = orchestratorApi.getQueryOrchestrator().getQueryCache().getCacheDriver();
+    const writeSnapshot = async (dailyEntry: { structureVersion: string, partitions: unknown[] } | null) => {
+      const sqlQuery = await compilerApi.getSql({ measures: ['Returns.count'], timezone: 'UTC' });
+      const current = (await snapshot())!;
+      const { 'stb_pre_aggregations.orders_daily': _, ...others } = current.preAggregations;
+      await cacheDriver.set(preAggregations.refreshGroupSnapshotKey(sqlQuery.preAggregations[0]), {
+        ...current,
+        preAggregations: dailyEntry ? { ...others, 'stb_pre_aggregations.orders_daily': dailyEntry } : others,
+      }, 600);
+    };
+    const oldStructure = { structureVersion: 'old', partitions: (await snapshot())!.preAggregations['stb_pre_aggregations.orders_daily'].partitions };
+    await writeSnapshot(oldStructure);
+    await mockDriver.dropTable(fourth['stb_pre_aggregations.orders_daily'][0]);
+    mockDriver.shouldFailQuery = true;
+
+    try {
+      await refresh();
+      expect((await snapshot())!.preAggregations['stb_pre_aggregations.orders_daily']).toEqual(oldStructure);
+
+      // A pre-aggregation that joins the group isn't served from it until it's complete either
+      await writeSnapshot(null);
+      await refresh();
+      expect((await snapshot())!.preAggregations['stb_pre_aggregations.orders_daily']).toBeUndefined();
+    } finally {
+      mockDriver.shouldFailQuery = false;
+    }
+
+    // Once every partition is built, the new structure enters the snapshot
+    await mockDriver.delay(2000);
+    await refresh();
+    expect((await snapshotTables())['stb_pre_aggregations.orders_daily']).toHaveLength(3);
   });
 
   test('Manual build', async () => {

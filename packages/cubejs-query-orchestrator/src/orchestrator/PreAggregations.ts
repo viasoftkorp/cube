@@ -588,20 +588,21 @@ export class PreAggregations {
       snapshot = {
         refreshKeyValues,
         updatedAt: new Date().getTime(),
-        preAggregations: Object.fromEntries(resolved.map(({ preAggregation, partitions }) => {
+        preAggregations: Object.fromEntries(resolved.flatMap(({ preAggregation, partitions }) => {
           const structureVersion = getStructureVersion(preAggregation);
           const previous = existing?.preAggregations[preAggregation.tableName];
-          const previousPartitions = previous?.structureVersion === structureVersion ? previous.partitions : [];
-          return [preAggregation.tableName, {
-            structureVersion,
-            partitions: partitions
-              .map(({ tableName, built }) => (
-                built && R.equals(built.groupKeyValues, refreshKeyValues)
-                  ? built.partition
-                  : previousPartitions.find(p => p.tableName === tableName)
-              ))
-              .filter(Boolean),
-          }];
+          const sameStructure = previous?.structureVersion === structureVersion;
+          const current = partitions.map(({ tableName, built }) => (
+            built && R.equals(built.groupKeyValues, refreshKeyValues)
+              ? built.partition
+              : sameStructure && previous.partitions.find(p => p.tableName === tableName)
+          ));
+          if (!sameStructure && !current.every(Boolean)) {
+            // A new structure enters the snapshot once every partition is built. Until then the
+            // previous structure's entry stays, which can't serve it, so queries load as usual.
+            return previous ? [[preAggregation.tableName, previous]] : [];
+          }
+          return [[preAggregation.tableName, { structureVersion, partitions: current.filter(Boolean) }]];
         })),
       };
     }

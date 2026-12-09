@@ -654,8 +654,8 @@ cache driver (Cube Store in production):
 
 Until the group has been fully refreshed once, queries read the latest tables
 of each of its pre-aggregations as usual. After you change a pre-aggregation's
-definition, queries read that pre-aggregation's latest tables until the end of
-the refresh worker run that rebuilds it. Queries also read the latest tables
+definition, queries read that pre-aggregation's latest tables until all of its
+partitions are rebuilt. Queries also read the latest tables
 once the group's record expires: it lasts for
 [`CUBEJS_TOUCH_PRE_AGG_TIMEOUT`](/reference/configuration/environment-variables#cubejs_touch_pre_agg_timeout)
 after the last refresh worker run.
