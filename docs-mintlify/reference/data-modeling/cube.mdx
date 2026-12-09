@@ -640,8 +640,11 @@ since the group's `refresh_key` runs in each pre-aggregation's data source.
 
 Each group has a `name` and a `refresh_key`, written as the cube's
 [`refresh_key`](#refresh_key) with `sql` or `every`. A pre-aggregation of the
-group is refreshed when its own refresh key changes, and every pre-aggregation
-of the group is refreshed when the group's `refresh_key` changes. After each
+group is refreshed when its own refresh key changes, and every partition of
+every pre-aggregation of the group is rebuilt when the group's `refresh_key`
+changes, including partitions outside an incremental pre-aggregation's
+[`update_window`](/reference/data-modeling/pre-aggregations#update_window).
+After each
 run of the refresh worker, Cube records which tables the group serves in the
 [cache and queue store](/docs/pre-aggregations/cube-store-architecture#cache-and-queue-store)
 (a run that ends while a build is still in progress records them at most once

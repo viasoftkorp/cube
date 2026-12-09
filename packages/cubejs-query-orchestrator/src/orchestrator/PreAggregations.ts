@@ -595,10 +595,6 @@ export class PreAggregations {
           dryRun: true,
         });
         const [[, result]] = preAggregationsTablesToTempTables;
-        // The group's refresh keys come last
-        const groupKeyValues = RefreshGroupKeyValues.normalize(
-          result.refreshKeyValues.slice(result.refreshKeyValues.length - groupKeyCount)
-        );
         const partition = (built: Pick<LoadPreAggregationResult, 'targetTableName' | 'lastUpdatedAt' | 'buildRangeEnd'>) => (<RefreshGroupSnapshotPartition>{
           tableName: target.tableName,
           targetTableName: built.targetTableName,
@@ -607,8 +603,12 @@ export class PreAggregations {
           lastUpdatedAt: built.lastUpdatedAt,
         });
         if (result.versionStatus === 'done') {
+          // The group's refresh keys come last. A dry run that isn't done returns no key values.
+          const groupKeyValues = RefreshGroupKeyValues.normalize(
+            result.refreshKeyValues.slice(result.refreshKeyValues.length - groupKeyCount)
+          );
           await this.touchRefreshGroupTableKeyValues(result.targetTableName, groupKeyValues);
-          return { tableName: target.tableName, groupKeyValues, built: { groupKeyValues, partition: partition(result) } };
+          return { tableName: target.tableName, built: { groupKeyValues, partition: partition(result) } };
         }
         // Its own refresh keys may have changed since the newest table was built for the group's
         const builtGroupKeyValues = result.latestBuilt &&
@@ -618,7 +618,6 @@ export class PreAggregations {
         }
         return {
           tableName: target.tableName,
-          groupKeyValues,
           built: builtGroupKeyValues ? { groupKeyValues: builtGroupKeyValues, partition: partition(result.latestBuilt) } : null,
         };
       }))),

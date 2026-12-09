@@ -1441,7 +1441,9 @@ same value of the group's `refresh_key`. Reference a group of the same cube by
 its name, or a group of another cube as `cube_name.group_name`. A cube that
 [extends][ref-cube-extends] another inherits its refresh groups, so a
 pre-aggregation it inherits with a group name alone joins the extending
-cube's group of that name.
+cube's group of that name. A change of the group's `refresh_key` rebuilds
+every partition, including partitions outside
+[`update_window`][self-update-window].
 
 Only `rollup` and `original_sql` pre-aggregations with
 [`scheduled_refresh`][self-scheduled-refresh] can join a refresh group.
@@ -1988,6 +1990,7 @@ cube(`orders`, {
 [ref-naming]: /docs/data-modeling/concepts/syntax#naming
 [self-granularity]: #granularity
 [self-incremental]: #incremental
+[self-update-window]: #update_window
 [self-origsql-preaggs]: #use_original_sql_pre_aggregations
 [self-originalsql]: #original_sql
 [self-refreshkey]: #refresh_key
