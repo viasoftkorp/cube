@@ -11785,7 +11785,7 @@ Object {
       "type": "array",
     },
     "pre_aggregation_refresh_group": Object {
-      "description": "Refresh group the pre-aggregation is served with, as cube.group, or the group's name alone for a group of this cube: queries read the tables every pre-aggregation of the group had at the end of the same completed refresh",
+      "description": "Refresh group the pre-aggregation is served with, as cube.group, or the group's name alone for a group of this cube (a cube inherits the groups of the cube it extends): queries read the tables every pre-aggregation of the group had at the end of the same completed refresh",
       "type": "string",
     },
     "pre_aggregation_refresh_key": Object {
