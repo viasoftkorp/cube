@@ -1437,8 +1437,8 @@ cube(`orders`, {
 
 Puts the pre-aggregation into a [refresh group][ref-cube-refresh-groups]:
 queries read the tables that every pre-aggregation of the group had for the
-same value of the group's `refresh_key`. Reference a group of the same cube by its name,
-or a group of another cube as `cube_name.group_name`.
+same value of the group's `refresh_key`. Reference a group of the same cube by
+its name, or a group of another cube as `cube_name.group_name`.
 
 Only `rollup` and `original_sql` pre-aggregations with
 [`scheduled_refresh`][self-scheduled-refresh] can join a refresh group. For a
@@ -1446,15 +1446,38 @@ Only `rollup` and `original_sql` pre-aggregations with
 through a `rollup_lambda` don't read from refresh groups, even when the rollups
 it references belong to one.
 
-```yaml
-pre_aggregations:
-  - name: returns_by_day
-    measures:
-      - CUBE.count
-    time_dimension: CUBE.created_at
-    granularity: day
-    refresh_group: orders.nightly_load
+<CodeGroup>
+
+```yaml title="YAML"
+cubes:
+  - name: returns
+    # ...
+
+    pre_aggregations:
+      - name: returns_by_day
+        measures:
+          - CUBE.count
+        time_dimension: CUBE.created_at
+        granularity: day
+        refresh_group: orders.nightly_load
 ```
+
+```javascript title="JavaScript"
+cube(`returns`, {
+  // ...
+
+  pre_aggregations: {
+    returns_by_day: {
+      measures: [CUBE.count],
+      time_dimension: CUBE.created_at,
+      granularity: `day`,
+      refresh_group: `orders.nightly_load`
+    }
+  }
+})
+```
+
+</CodeGroup>
 
 ### `build_range_start` and `build_range_end`
 

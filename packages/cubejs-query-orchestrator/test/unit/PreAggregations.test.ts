@@ -9,7 +9,7 @@ import {
 import crypto from 'crypto';
 import type { DownloadTableData, TableStructure } from '@cubejs-backend/base-driver';
 
-import { PreAggregationLoadCache, PreAggregationLoader, PreAggregationPartitionRangeLoader, PreAggregations, QueryCache, QueryCacheOptions, LocalCacheDriver, version, type DriverFactory, type LambdaQuery, type LoadPreAggregationResult, type PreAggregationDescription, type PreAggregationsOptions, type PreAggregationTableToTempTable, type QueryBody, type QueryWithParams, type PreAggsPartitionRangeLoaderOpts, type PreAggregationLoaderOptions, type RefreshClient } from '../../src';
+import { PreAggregationLoadCache, PreAggregationLoader, PreAggregationPartitionRangeLoader, PreAggregations, QueryCache, QueryCacheOptions, LocalCacheDriver, version, type DriverFactory, type LambdaQuery, type LoadPreAggregationResult, type RefreshGroupSnapshot, type VersionEntriesObj, getStructureVersion, type PreAggregationDescription, type PreAggregationsOptions, type PreAggregationTableToTempTable, type QueryBody, type QueryWithParams, type PreAggsPartitionRangeLoaderOpts, type PreAggregationLoaderOptions, type RefreshClient } from '../../src';
 import { evaluateLocalRefreshKey } from '../../src/orchestrator/utils';
 import { asDriver, partialMock, unusedDriverFactory } from './mocks';
 
@@ -2169,6 +2169,120 @@ describe('PreAggregations', () => {
         expect(oldResult).not.toBeNull(); // Should not hang
         expect(oldResult).toBe(expected);
       }
+    });
+  });
+
+  describe('loadFromRefreshGroupSnapshot', () => {
+    class TestPreAggregations extends PreAggregations {
+      public async setRefreshGroupSnapshot(key: string, snapshot: RefreshGroupSnapshot): Promise<void> {
+        return super.setRefreshGroupSnapshot(key, snapshot);
+      }
+
+      public async loadFromRefreshGroupSnapshot(
+        preAggregation: PreAggregationDescription,
+        loadCache: PreAggregationLoadCache,
+      ): Promise<LoadPreAggregationResult | null> {
+        return super.loadFromRefreshGroupSnapshot(preAggregation, loadCache);
+      }
+    }
+
+    class TestLoadCache extends PreAggregationLoadCache {
+      public existingTables: string[] = [];
+
+      public async getVersionEntries(): Promise<VersionEntriesObj> {
+        return {
+          versionEntries: this.existingTables.map(t => ({ table_name: t, content_version: 'c', structure_version: 's', last_updated_at: 1 })),
+          byStructure: {},
+          byContent: {},
+          byTableName: {},
+        };
+      }
+    }
+
+    const months = ['2024-01', '2024-02', '2024-03'];
+    const description = (overrides: Partial<PreAggregationDescription> = {}) => partialMock<PreAggregationDescription>({
+      preAggregationsSchema: 'stb_pre_aggregations',
+      tableName: 'stb_pre_aggregations.orders_daily',
+      loadSql: ['CREATE TABLE stb_pre_aggregations.orders_daily AS SELECT 1', []],
+      partitionGranularity: 'month',
+      refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [] },
+      ...overrides,
+    });
+    const target = (month: string) => `stb_pre_aggregations.orders_daily${month.replace('-', '')}_c_s_1`;
+
+    let preAggregations: TestPreAggregations;
+    let loadCache: TestLoadCache;
+
+    beforeEach(async () => {
+      preAggregations = new TestPreAggregations('TEST', mockDriverFactory!, () => undefined, queryCache!, {});
+      loadCache = new TestLoadCache(mockDriverFactory!, queryCache!, preAggregations, { dataSource: 'default' });
+      loadCache.existingTables = months.map(m => `stb_pre_aggregations.orders_daily${m.replace('-', '')}`);
+      await preAggregations.setRefreshGroupSnapshot(preAggregations.refreshGroupSnapshotKey(description()), {
+        refreshKeyValues: [[{ refresh_key: 1 }]],
+        updatedAt: 1,
+        preAggregations: {
+          'stb_pre_aggregations.orders_daily': {
+            structureVersion: getStructureVersion(description()),
+            partitions: months.map((m, i) => ({
+              tableName: `stb_pre_aggregations.orders_daily${m.replace('-', '')}`,
+              targetTableName: target(m),
+              buildRange: [`${m}-01T00:00:00.000`, `${m}-28T23:59:59.999`],
+              buildRangeEnd: `${m}-28T23:59:59.999`,
+              lastUpdatedAt: 1000 + i,
+            })),
+          },
+        },
+      });
+    });
+
+    test('serves a union of the partitions a date range overlaps', async () => {
+      const result = await preAggregations.loadFromRefreshGroupSnapshot(
+        description({ matchedTimeDimensionDateRange: ['2024-01-15T00:00:00.000', '2024-02-10T00:00:00.000'] }),
+        loadCache,
+      );
+      expect(result).toMatchObject({
+        targetTableName: `(SELECT * FROM ${target('2024-01')} UNION ALL SELECT * FROM ${target('2024-02')})`,
+        isMultiTableUnion: true,
+        buildRangeEnd: '2024-02-28T23:59:59.999',
+      });
+    });
+
+    test('resolves the tables of each usage by its own date range', async () => {
+      const result = await preAggregations.loadFromRefreshGroupSnapshot(
+        description({
+          matchedTimeDimensionDateRange: ['2024-01-01T00:00:00.000', '2024-03-28T23:59:59.999'],
+          usageMapping: {
+            a: { dateRange: ['2024-03-01T00:00:00.000', '2024-03-05T00:00:00.000'] },
+            b: {},
+          },
+        }),
+        loadCache,
+      );
+      expect(result?.usageTargetTableNames).toEqual({
+        a: target('2024-03'),
+        b: `(${months.map(m => `SELECT * FROM ${target(m)}`).join(' UNION ALL ')})`,
+      });
+    });
+
+    test('leaves out a snapshot table that no longer exists', async () => {
+      loadCache.existingTables = loadCache.existingTables.slice(1);
+      const result = await preAggregations.loadFromRefreshGroupSnapshot(
+        description({ matchedTimeDimensionDateRange: ['2024-01-01T00:00:00.000', '2024-02-10T00:00:00.000'] }),
+        loadCache,
+      );
+      expect(result?.targetTableName).toEqual(target('2024-02'));
+    });
+
+    test('falls back to the usual loading without any snapshot table', async () => {
+      loadCache.existingTables = [];
+      expect(await preAggregations.loadFromRefreshGroupSnapshot(description(), loadCache)).toBeNull();
+    });
+
+    test('falls back to the usual loading after a structure change', async () => {
+      expect(await preAggregations.loadFromRefreshGroupSnapshot(
+        description({ loadSql: ['CREATE TABLE stb_pre_aggregations.orders_daily AS SELECT 2', []] }),
+        loadCache,
+      )).toBeNull();
     });
   });
 });

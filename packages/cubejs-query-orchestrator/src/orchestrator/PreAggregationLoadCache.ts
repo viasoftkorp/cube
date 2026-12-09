@@ -41,7 +41,7 @@ export class PreAggregationLoadCache {
 
   private tableColumnTypes: { [cacheKey: string]: { [tableName: string]: TableStructure } };
 
-  private refreshGroupSnapshots: { [redisKey: string]: Promise<RefreshGroupSnapshot | null> };
+  protected refreshGroupSnapshots: { [redisKey: string]: Promise<RefreshGroupSnapshot | null> };
 
   // TODO this is in memory cache structure as well however it depends on
   // data source only and load cache is per data source for now.

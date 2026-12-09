@@ -3,9 +3,9 @@
 exports[`the generated manifest marks the same places where it differs from Core 1`] = `
 Object {
   "converts-string": 44,
-  "custom": 268,
-  "function": 513,
-  "function-condition": 78,
+  "custom": 272,
+  "function": 514,
+  "function-condition": 79,
   "list-of-either": 2,
 }
 `;
@@ -740,6 +740,14 @@ Object {
           ],
           "deprecated": true,
         },
+        "^refreshGroups$": Object {
+          "allOf": Array [
+            Object {
+              "$ref": "#/definitions/cube_refresh_groups",
+            },
+          ],
+          "deprecated": true,
+        },
         "^refreshKey$": Object {
           "allOf": Array [
             Object {
@@ -895,6 +903,9 @@ Object {
           "description": "Whether this cube or view is publicly accessible",
           "type": "boolean",
         },
+        "refresh_groups": Object {
+          "$ref": "#/definitions/cube_refresh_groups",
+        },
         "refresh_key": Object {
           "$ref": "#/definitions/refresh_key",
         },
@@ -981,6 +992,112 @@ Object {
         "array",
         "object",
       ],
+    },
+    "cube_refresh_groups": Object {
+      "description": "Groups of pre-aggregations that queries read at a consistent state: a query never mixes tables refreshed for different values of the group refresh key",
+      "items": Object {
+        "additionalProperties": false,
+        "allOf": Array [
+          Object {
+            "anyOf": Array [
+              Object {
+                "required": Array [
+                  "refresh_key",
+                ],
+              },
+              Object {
+                "required": Array [
+                  "refreshKey",
+                ],
+              },
+            ],
+          },
+        ],
+        "patternProperties": Object {
+          "^refreshKey$": Object {
+            "allOf": Array [
+              Object {
+                "$ref": "#/definitions/cube_refresh_key",
+              },
+            ],
+            "deprecated": true,
+          },
+        },
+        "properties": Object {
+          "name": Object {
+            "description": "Name of the refresh group, unique within the cube",
+            "pattern": "^[_a-zA-Z][_a-zA-Z0-9]*$",
+            "type": "string",
+          },
+          "refresh_key": Object {
+            "$ref": "#/definitions/cube_refresh_key",
+          },
+        },
+        "required": Array [
+          "name",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "cube_refresh_key": Object {
+      "anyOf": Array [
+        Object {
+          "additionalProperties": false,
+          "properties": Object {
+            "every": Object {
+              "description": "How often the sql check runs (e.g., '1 hour'); defaults to 10 seconds",
+              "type": "string",
+            },
+            "sql": Object {
+              "description": "SQL query whose result changing starts a new version of the group",
+              "items": Object {
+                "type": Array [
+                  "string",
+                  "number",
+                  "boolean",
+                ],
+              },
+              "type": Array [
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "object",
+              ],
+            },
+          },
+          "required": Array [
+            "sql",
+          ],
+          "type": "object",
+        },
+        Object {
+          "additionalProperties": false,
+          "properties": Object {
+            "every": Object {
+              "anyOf": Array [
+                Object {
+                  "type": "string",
+                },
+                Object {
+                  "type": "string",
+                },
+              ],
+              "description": "Interval that starts a new version of the group (e.g., '1 hour', '1 day')",
+            },
+            "timezone": Object {
+              "description": "Timezone for refresh scheduling",
+              "type": "string",
+            },
+          },
+          "required": Array [
+            "every",
+          ],
+          "type": "object",
+        },
+      ],
+      "description": "When the group moves to a new version. Until every pre-aggregation of the group is refreshed for the new version, queries keep reading the tables of the previous one",
     },
     "dimension": Object {
       "else": Object {
@@ -6157,6 +6274,14 @@ Object {
                             ],
                             "deprecated": true,
                           },
+                          "^refreshGroup$": Object {
+                            "allOf": Array [
+                              Object {
+                                "$ref": "#/definitions/pre_aggregation_refresh_group",
+                              },
+                            ],
+                            "deprecated": true,
+                          },
                           "^refreshKey$": Object {
                             "allOf": Array [
                               Object {
@@ -6418,6 +6543,9 @@ Object {
                             "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                             "type": "boolean",
                           },
+                          "refresh_group": Object {
+                            "$ref": "#/definitions/pre_aggregation_refresh_group",
+                          },
                           "refresh_key": Object {
                             "$ref": "#/definitions/pre_aggregation_refresh_key",
                           },
@@ -6534,6 +6662,14 @@ Object {
                                   Object {
                                     "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                                     "type": "boolean",
+                                  },
+                                ],
+                                "deprecated": true,
+                              },
+                              "^refreshGroup$": Object {
+                                "allOf": Array [
+                                  Object {
+                                    "$ref": "#/definitions/pre_aggregation_refresh_group",
                                   },
                                 ],
                                 "deprecated": true,
@@ -6791,6 +6927,9 @@ Object {
                                 "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                                 "type": "boolean",
                               },
+                              "refresh_group": Object {
+                                "$ref": "#/definitions/pre_aggregation_refresh_group",
+                              },
                               "refresh_key": Object {
                                 "$ref": "#/definitions/pre_aggregation_refresh_key",
                               },
@@ -6923,6 +7062,14 @@ Object {
                                   Object {
                                     "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                                     "type": "boolean",
+                                  },
+                                ],
+                                "deprecated": true,
+                              },
+                              "^refreshGroup$": Object {
+                                "allOf": Array [
+                                  Object {
+                                    "$ref": "#/definitions/pre_aggregation_refresh_group",
                                   },
                                 ],
                                 "deprecated": true,
@@ -7162,6 +7309,9 @@ Object {
                                 "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                                 "type": "boolean",
                               },
+                              "refresh_group": Object {
+                                "$ref": "#/definitions/pre_aggregation_refresh_group",
+                              },
                               "refresh_key": Object {
                                 "$ref": "#/definitions/pre_aggregation_refresh_key",
                               },
@@ -7341,6 +7491,14 @@ Object {
                               Object {
                                 "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                                 "type": "boolean",
+                              },
+                            ],
+                            "deprecated": true,
+                          },
+                          "^refreshGroup$": Object {
+                            "allOf": Array [
+                              Object {
+                                "$ref": "#/definitions/pre_aggregation_refresh_group",
                               },
                             ],
                             "deprecated": true,
@@ -7567,6 +7725,9 @@ Object {
                             "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                             "type": "boolean",
                           },
+                          "refresh_group": Object {
+                            "$ref": "#/definitions/pre_aggregation_refresh_group",
+                          },
                           "refresh_key": Object {
                             "$ref": "#/definitions/pre_aggregation_refresh_key",
                           },
@@ -7656,6 +7817,14 @@ Object {
                               Object {
                                 "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                                 "type": "boolean",
+                              },
+                            ],
+                            "deprecated": true,
+                          },
+                          "^refreshGroup$": Object {
+                            "allOf": Array [
+                              Object {
+                                "$ref": "#/definitions/pre_aggregation_refresh_group",
                               },
                             ],
                             "deprecated": true,
@@ -7883,6 +8052,9 @@ Object {
                           "read_only": Object {
                             "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                             "type": "boolean",
+                          },
+                          "refresh_group": Object {
+                            "$ref": "#/definitions/pre_aggregation_refresh_group",
                           },
                           "refresh_key": Object {
                             "$ref": "#/definitions/pre_aggregation_refresh_key",
@@ -8410,6 +8582,14 @@ Object {
                         ],
                         "deprecated": true,
                       },
+                      "^refreshGroup$": Object {
+                        "allOf": Array [
+                          Object {
+                            "$ref": "#/definitions/pre_aggregation_refresh_group",
+                          },
+                        ],
+                        "deprecated": true,
+                      },
                       "^refreshKey$": Object {
                         "allOf": Array [
                           Object {
@@ -8689,6 +8869,9 @@ Object {
                         "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                         "type": "boolean",
                       },
+                      "refresh_group": Object {
+                        "$ref": "#/definitions/pre_aggregation_refresh_group",
+                      },
                       "refresh_key": Object {
                         "$ref": "#/definitions/pre_aggregation_refresh_key",
                       },
@@ -8815,6 +8998,14 @@ Object {
                           Object {
                             "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                             "type": "boolean",
+                          },
+                        ],
+                        "deprecated": true,
+                      },
+                      "^refreshGroup$": Object {
+                        "allOf": Array [
+                          Object {
+                            "$ref": "#/definitions/pre_aggregation_refresh_group",
                           },
                         ],
                         "deprecated": true,
@@ -9058,6 +9249,9 @@ Object {
                         "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                         "type": "boolean",
                       },
+                      "refresh_group": Object {
+                        "$ref": "#/definitions/pre_aggregation_refresh_group",
+                      },
                       "refresh_key": Object {
                         "$ref": "#/definitions/pre_aggregation_refresh_key",
                       },
@@ -9282,6 +9476,14 @@ Object {
                           Object {
                             "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                             "type": "boolean",
+                          },
+                        ],
+                        "deprecated": true,
+                      },
+                      "^refreshGroup$": Object {
+                        "allOf": Array [
+                          Object {
+                            "$ref": "#/definitions/pre_aggregation_refresh_group",
                           },
                         ],
                         "deprecated": true,
@@ -9526,6 +9728,9 @@ Object {
                         "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                         "type": "boolean",
                       },
+                      "refresh_group": Object {
+                        "$ref": "#/definitions/pre_aggregation_refresh_group",
+                      },
                       "refresh_key": Object {
                         "$ref": "#/definitions/pre_aggregation_refresh_key",
                       },
@@ -9629,6 +9834,14 @@ Object {
                               Object {
                                 "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                                 "type": "boolean",
+                              },
+                            ],
+                            "deprecated": true,
+                          },
+                          "^refreshGroup$": Object {
+                            "allOf": Array [
+                              Object {
+                                "$ref": "#/definitions/pre_aggregation_refresh_group",
                               },
                             ],
                             "deprecated": true,
@@ -9842,6 +10055,9 @@ Object {
                           "read_only": Object {
                             "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                             "type": "boolean",
+                          },
+                          "refresh_group": Object {
+                            "$ref": "#/definitions/pre_aggregation_refresh_group",
                           },
                           "refresh_key": Object {
                             "$ref": "#/definitions/pre_aggregation_refresh_key",
@@ -10112,6 +10328,14 @@ Object {
                       ],
                       "deprecated": true,
                     },
+                    "^refreshGroup$": Object {
+                      "allOf": Array [
+                        Object {
+                          "$ref": "#/definitions/pre_aggregation_refresh_group",
+                        },
+                      ],
+                      "deprecated": true,
+                    },
                     "^refreshKey$": Object {
                       "allOf": Array [
                         Object {
@@ -10337,6 +10561,9 @@ Object {
                       "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                       "type": "boolean",
                     },
+                    "refresh_group": Object {
+                      "$ref": "#/definitions/pre_aggregation_refresh_group",
+                    },
                     "refresh_key": Object {
                       "$ref": "#/definitions/pre_aggregation_refresh_key",
                     },
@@ -10473,6 +10700,14 @@ Object {
                         Object {
                           "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                           "type": "boolean",
+                        },
+                      ],
+                      "deprecated": true,
+                    },
+                    "^refreshGroup$": Object {
+                      "allOf": Array [
+                        Object {
+                          "$ref": "#/definitions/pre_aggregation_refresh_group",
                         },
                       ],
                       "deprecated": true,
@@ -10692,6 +10927,9 @@ Object {
                       "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                       "type": "boolean",
                     },
+                    "refresh_group": Object {
+                      "$ref": "#/definitions/pre_aggregation_refresh_group",
+                    },
                     "refresh_key": Object {
                       "$ref": "#/definitions/pre_aggregation_refresh_key",
                     },
@@ -10793,6 +11031,14 @@ Object {
                     Object {
                       "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                       "type": "boolean",
+                    },
+                  ],
+                  "deprecated": true,
+                },
+                "^refreshGroup$": Object {
+                  "allOf": Array [
+                    Object {
+                      "$ref": "#/definitions/pre_aggregation_refresh_group",
                     },
                   ],
                   "deprecated": true,
@@ -10976,6 +11222,9 @@ Object {
                   "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                   "type": "boolean",
                 },
+                "refresh_group": Object {
+                  "$ref": "#/definitions/pre_aggregation_refresh_group",
+                },
                 "refresh_key": Object {
                   "$ref": "#/definitions/pre_aggregation_refresh_key",
                 },
@@ -11112,6 +11361,14 @@ Object {
               Object {
                 "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
                 "type": "boolean",
+              },
+            ],
+            "deprecated": true,
+          },
+          "^refreshGroup$": Object {
+            "allOf": Array [
+              Object {
+                "$ref": "#/definitions/pre_aggregation_refresh_group",
               },
             ],
             "deprecated": true,
@@ -11301,6 +11558,9 @@ Object {
           "read_only": Object {
             "description": "Whether to build a pre-aggregation stored in Cube Store by reading the query result, without creating tables in the source database",
             "type": "boolean",
+          },
+          "refresh_group": Object {
+            "$ref": "#/definitions/pre_aggregation_refresh_group",
           },
           "refresh_key": Object {
             "$ref": "#/definitions/pre_aggregation_refresh_key",
@@ -11523,6 +11783,10 @@ Object {
         "type": "object",
       },
       "type": "array",
+    },
+    "pre_aggregation_refresh_group": Object {
+      "description": "Refresh group the pre-aggregation is served with, as cube.group, or the group's name alone for a group of this cube: queries read the tables every pre-aggregation of the group had at the end of the same completed refresh",
+      "type": "string",
     },
     "pre_aggregation_refresh_key": Object {
       "anyOf": Array [

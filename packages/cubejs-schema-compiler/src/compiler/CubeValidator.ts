@@ -1276,7 +1276,7 @@ const baseSchema = {
 };
 
 const cubeSchema = inherit(baseSchema, {
-  refreshGroups: RefreshGroupsSchema.description('Groups of pre-aggregations that are refreshed and served together, so a query never mixes tables refreshed at different times'),
+  refreshGroups: RefreshGroupsSchema.description('Groups of pre-aggregations that queries read at a consistent state: a query never mixes tables refreshed for different values of the group refresh key'),
   sql: Joi.func().description('SQL query whose result is the table the cube queries; use instead of sql_table'),
   sqlTable: Joi.func().description('Database table name for the cube'),
   calendar: Joi.boolean().strict().description('Designates this cube as a calendar cube, enabling custom time shifts and granularities for fiscal calendars and other non-standard time calculations.'),
