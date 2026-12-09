@@ -1256,25 +1256,27 @@ export class CubeEvaluator extends CubeSymbols {
       .filter(([, preAggregation]) => preAggregation.type === 'rollupLambda' && preAggregation.rollupReferences);
 
     for (const [lambdaName, lambda] of lambdas) {
-      let rollups: string[];
-      try {
-        rollups = ([] as string[]).concat(this.evaluateReferences(cube.name, lambda.rollupReferences, { originalSorting: true }));
-      } catch (e) {
-        // Reported where the lambda is resolved
-        continue;
-      }
-
-      const grouped = rollups.filter(path => {
+      const groupedRollups = this.lambdaRollups(cube, lambda).filter(path => {
         const separator = path.lastIndexOf('.');
         return this.evaluatedCubes[path.substring(0, separator)]?.preAggregations?.[path.substring(separator + 1)]?.refreshGroup;
       });
-      if (grouped.length) {
+
+      if (groupedRollups.length) {
         errorReporter.warning({
-          message: `Rollup lambda '${cube.name}.${lambdaName}' reads the newest tables of ${grouped.join(', ')}, ` +
+          message: `Rollup lambda '${cube.name}.${lambdaName}' reads the newest tables of ${groupedRollups.join(', ')}, ` +
             'not the tables of their refresh group: queries it serves may mix values of the group\'s refresh key',
           loc: null,
         });
       }
+    }
+  }
+
+  protected lambdaRollups(cube: any, lambda: any): string[] {
+    try {
+      return ([] as string[]).concat(this.evaluateReferences(cube.name, lambda.rollupReferences, { originalSorting: true }));
+    } catch {
+      // Reported where the lambda is resolved
+      return [];
     }
   }
 
