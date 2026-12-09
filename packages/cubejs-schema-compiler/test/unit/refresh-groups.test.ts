@@ -43,6 +43,26 @@ describe('Refresh groups', () => {
     expect(description.invalidateKeyQueries[description.invalidateKeyQueries.length - 1]).toEqual(groupKeyQuery);
   });
 
+  it('rejects a streaming pre-aggregation', async () => {
+    // As KsqlQuery does: its partitions are real time
+    class StreamingQuery extends PostgresQuery {
+      public partitionInvalidateKeyQueries() {
+        return [];
+      }
+    }
+
+    const compilers = prepareYamlCompiler(ordersYaml('etl'));
+    await compilers.compiler.compile();
+    const query = compilers.createQuery(StreamingQuery, {
+      measures: ['orders.count'],
+      timeDimensions: [{ dimension: 'orders.created_at', granularity: 'day' }],
+      timezone: 'UTC',
+    });
+
+    expect(() => query.preAggregations!.preAggregationsDescription())
+      .toThrow("Streaming pre-aggregation 'orders.daily' can't be in refresh group 'orders.etl'");
+  });
+
   it('renders an every refresh key', async () => {
     const compilers = prepareCompiler({
       fileName: 'main.js',

@@ -525,8 +525,13 @@ export class PreAggregations {
     const invalidateKeyQueries = invalidateKeyQuery.preAggregationInvalidateKeyQueries(cube, preAggregation, preAggregationName, queryForSqlEvaluation)
       .concat(refreshGroupKeyQueries);
     // Atm this is only defined in KsqlQuery but without it partitions are recreated on every refresh
-    const partitionInvalidateKeyQueries = (queryForSqlEvaluation.partitionInvalidateKeyQueries?.(cube, preAggregation) as unknown[][] | undefined)
-      ?.concat(refreshGroupKeyQueries);
+    const partitionInvalidateKeyQueries = queryForSqlEvaluation.partitionInvalidateKeyQueries?.(cube, preAggregation) as unknown[][] | undefined;
+    if (partitionInvalidateKeyQueries && preAggregation.refreshGroup) {
+      // Its partitions are real time, so they are never refreshed together with the group's
+      throw new UserError(
+        `Streaming pre-aggregation '${cube}.${preAggregationName}' can't be in refresh group '${preAggregation.refreshGroup}'`
+      );
+    }
 
     let uniqueKeyColumns: string[] | null = null;
     if (preAggregation.type === 'rollup') {

@@ -933,30 +933,46 @@ describe('Refresh Scheduler', () => {
     // A member that fails before its partitions are known holds its group back
     mockDriver.refreshKeyValues.group_version = 3;
     await refreshWithoutSnapshot();
-    // It fails only once the pass has been through every partition, as the group is checked
-    let passEnded = false;
-    const updateRefreshEndReached = orchestratorApi.updateRefreshEndReached.bind(orchestratorApi);
-    const endReached = jest.spyOn(orchestratorApi, 'updateRefreshEndReached').mockImplementation(async () => {
-      const result = await updateRefreshEndReached();
-      passEnded = true;
-      return result;
-    });
     const getSql = compilerApi.getSql.bind(compilerApi);
     const failReturns = jest.spyOn(compilerApi, 'getSql').mockImplementation((query, options) => (
-      passEnded && (<NormalizedQuery & { preAggregationId?: string }>query).preAggregationId === 'Returns.total'
+      (<NormalizedQuery & { preAggregationId?: string }>query).preAggregationId === 'Returns.total'
         ? Promise.reject(new Error('Returns failed'))
         : getSql(query, options)
     ));
+    // The snapshot step runs after a pass that fails too, and checks the rest of the group
+    const snapshotKey = jest.spyOn(preAggregations, 'refreshGroupSnapshotKey');
 
     try {
-      await refresh();
-      expect(passEnded).toBe(true);
+      await mockDriver.delay(1100);
+      await refreshScheduler.runScheduledRefresh({ ...ctx, requestId: 'refresh-group-member-failure' }, {
+        concurrency: 1, workerIndices: [0], timezones: ['UTC'],
+      }).catch((): undefined => undefined);
+      expect(snapshotKey).toHaveBeenCalled();
     } finally {
       failReturns.mockRestore();
-      endReached.mockRestore();
+      snapshotKey.mockRestore();
     }
+
     expect(await snapshotTables()).toEqual(third);
     expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 2 }]]);
+
+    // A pass that stops to wait for a build still updates the snapshots
+    const executeQuery = orchestratorApi.executeQuery.bind(orchestratorApi);
+    const continueWait = jest.spyOn(orchestratorApi, 'executeQuery').mockImplementation(query => (
+      query.preAggregations?.length ? Promise.reject({ error: 'Continue wait' }) : executeQuery(query)
+    ));
+    const snapshotUpdate = jest.spyOn(preAggregations, 'updateRefreshGroupSnapshot');
+
+    try {
+      await refreshScheduler.runScheduledRefresh({ ...ctx, requestId: 'refresh-group-continue-wait' }, {
+        concurrency: 1, workerIndices: [0], timezones: ['UTC'],
+      }).catch((): undefined => undefined);
+      expect(continueWait).toHaveBeenCalled();
+      expect(snapshotUpdate).toHaveBeenCalled();
+    } finally {
+      continueWait.mockRestore();
+      snapshotUpdate.mockRestore();
+    }
 
     // A member's own key changing again after its tables are built for the group's new value
     // doesn't keep the group from switching to them

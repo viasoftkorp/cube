@@ -669,6 +669,25 @@ export class PreAggregations {
     };
   }
 
+  /**
+   * Whether a later pre-aggregation of the list is built from this one, as a rollup is from
+   * an `original_sql` it uses. A false match only keeps the pre-aggregation off the snapshot.
+   */
+  protected isBuildDependency(preAggregations: PreAggregationDescription[], index: number): boolean {
+    const { tableName } = preAggregations[index];
+    return preAggregations.slice(index + 1).some(({ loadSql }) => {
+      const sql = loadSql?.[0] || '';
+
+      for (let at = sql.indexOf(tableName); at !== -1; at = sql.indexOf(tableName, at + 1)) {
+        // Not a table whose name only starts with this one
+        if (!/\w/.test(sql.charAt(at + tableName.length))) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+
   protected preAggBuildStatusRedisKey(tableName: string): string {
     // TODO add dataSource?
     return this.queryCache.getKey('SQL_PRE_AGGREGATIONS_BUILD_STATUS', tableName);
@@ -1003,9 +1022,11 @@ export class PreAggregations {
           },
         );
 
-        // A build or a refresh loads the tables as usual, a query reads the group's snapshot
+        // A build or a refresh loads the tables as usual, a query reads the group's snapshot. So
+        // does a pre-aggregation another one is built from: a build never reads the snapshot's tables.
         const servedFromRefreshGroup = p.refreshGroup && !p.expandedPartition && !p.rollupLambdaId &&
-          !queryBody.scheduledRefresh && !queryBody.isJob && !queryBody.forceBuildPreAggregations;
+          !queryBody.scheduledRefresh && !queryBody.isJob && !queryBody.forceBuildPreAggregations &&
+          !this.isBuildDependency(preAggregations, i);
 
         const preAggregationPromise = async () => {
           const loadResult = (

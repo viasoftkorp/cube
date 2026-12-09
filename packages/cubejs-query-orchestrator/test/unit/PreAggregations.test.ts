@@ -2178,6 +2178,10 @@ describe('PreAggregations', () => {
         return super.setRefreshGroupSnapshot(key, snapshot);
       }
 
+      public isBuildDependency(list: PreAggregationDescription[], index: number): boolean {
+        return super.isBuildDependency(list, index);
+      }
+
       public async loadFromRefreshGroupSnapshot(
         preAggregation: PreAggregationDescription,
         loadCache: PreAggregationLoadCache,
@@ -2276,6 +2280,46 @@ describe('PreAggregations', () => {
     test('falls back to the usual loading without any snapshot table', async () => {
       loadCache.existingTables = [];
       expect(await preAggregations.loadFromRefreshGroupSnapshot(description(), loadCache)).toBeNull();
+    });
+
+    test('serves a query from the snapshot, but not a build that reads the pre-aggregation', async () => {
+      const originalSql = description({
+        tableName: 'stb_pre_aggregations.orders_source',
+        partitionGranularity: undefined,
+        type: 'originalSql',
+      });
+      const rollup = partialMock<PreAggregationDescription>({
+        preAggregationsSchema: 'stb_pre_aggregations',
+        tableName: 'stb_pre_aggregations.orders_rollup',
+        loadSql: ['CREATE TABLE stb_pre_aggregations.orders_rollup AS SELECT count(*) FROM stb_pre_aggregations.orders_source', []],
+      });
+      const loadFromSnapshot = jest.spyOn(preAggregations, 'loadFromRefreshGroupSnapshot').mockResolvedValue(null);
+      const load = jest.spyOn(PreAggregationPartitionRangeLoader.prototype, 'loadPreAggregations').mockResolvedValue({
+        targetTableName: 'loaded', refreshKeyValues: [], lastUpdatedAt: 1, buildRangeEnd: '',
+      });
+
+      try {
+        await preAggregations.loadAllPreAggregationsIfNeeded({ preAggregations: [originalSql], requestId: 'read' });
+        expect(loadFromSnapshot).toHaveBeenCalledTimes(1);
+
+        loadFromSnapshot.mockClear();
+        await preAggregations.loadAllPreAggregationsIfNeeded({ preAggregations: [originalSql, rollup], requestId: 'build' });
+        expect(loadFromSnapshot).not.toHaveBeenCalled();
+        expect(load).toHaveBeenCalledTimes(3);
+      } finally {
+        loadFromSnapshot.mockRestore();
+        load.mockRestore();
+      }
+    });
+
+    test('tells a pre-aggregation a later one is built from', () => {
+      const withLoadSql = (tableName: string, sql = '') => partialMock<PreAggregationDescription>({ tableName, loadSql: [sql, []] });
+      const list = [
+        withLoadSql('s.orders'),
+        withLoadSql('s.orders_by_day'),
+        withLoadSql('s.rollup', 'SELECT * FROM s.orders_by_day'),
+      ];
+      expect([0, 1, 2].map(i => preAggregations.isBuildDependency(list, i))).toEqual([false, true, false]);
     });
 
     test('falls back to the usual loading after a structure change', async () => {

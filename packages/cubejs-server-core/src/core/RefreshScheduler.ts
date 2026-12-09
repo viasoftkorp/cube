@@ -57,9 +57,14 @@ type BuildJobsOptions = {
 
 type RefreshQueries = {
   error?: string,
+  /** The description of the pre-aggregation itself, before partitioning */
+  preAggregation?: PreAggregationDescription,
   partitions: PreAggregationDescription[],
   groupedPartitions: PreAggregationDescription[][],
 };
+
+/** A pass's refresh queries by pre-aggregation and time zone, kept for the refresh group step */
+type RefreshQueriesCache = { [key: string]: Promise<RefreshQueries> };
 
 const REFRESH_SQL_FIELDS = ['refreshKey', 'refreshRangeStart', 'refreshRangeEnd'] as const;
 
@@ -186,9 +191,34 @@ export class RefreshScheduler {
 
     return {
       error: null,
+      preAggregation: queryBody.preAggregations.find(p => p.preAggregationId === preAggregation.id),
       partitions: partitions.preAggregations,
       groupedPartitions: partitions.groupedPartitionPreAggregations,
     };
+  }
+
+  protected cachedRefreshQueries(
+    context: RequestContext,
+    compilerApi: CompilerApi,
+    preAggregation: PreAggregationInfo,
+    queryingOptions: ScheduledRefreshQueryingOptions,
+    queriesCache: RefreshQueriesCache,
+  ): Promise<RefreshQueries> {
+    const key = JSON.stringify([preAggregation.id, queryingOptions.timezone]);
+    if (!queriesCache[key]) {
+      queriesCache[key] = this.refreshQueriesForPreAggregation(context, compilerApi, preAggregation, queryingOptions)
+        .catch(e => {
+          delete queriesCache[key];
+          throw e;
+        });
+    }
+    return queriesCache[key];
+  }
+
+  /** Each partition of the pre-aggregation, after the partitions of the ones it is built from */
+  protected static partitionChains({ groupedPartitions }: RefreshQueries): PreAggregationDescription[][] {
+    const dependencies = groupedPartitions.slice(0, -1).flat();
+    return (groupedPartitions[groupedPartitions.length - 1] || []).map(partition => dependencies.concat([partition]));
   }
 
   /**
@@ -614,7 +644,7 @@ export class RefreshScheduler {
     };
   }
 
-  protected async roundRobinRefreshPreAggregationsQueryIterator(context: RequestContext, compilerApi: CompilerApi, queryingOptions: ScheduledRefreshQueryingOptions, queriesCache: { [key: string]: Promise<PreAggregationDescription[][]> }) {
+  protected async roundRobinRefreshPreAggregationsQueryIterator(context: RequestContext, compilerApi: CompilerApi, queryingOptions: ScheduledRefreshQueryingOptions, queriesCache: RefreshQueriesCache) {
     const { timezones, preAggregationsWarmup } = queryingOptions;
     const scheduledPreAggregations = await compilerApi.scheduledPreAggregations();
 
@@ -629,29 +659,11 @@ export class RefreshScheduler {
         finishedPartitions[`${pi}_${ti}`] = false;
       });
     });
-    const queriesForPreAggregation = async (preAggregationIndex: number, timezone: string) => {
-      const key = `${preAggregationIndex}_${timezone}`;
-      if (!(await queriesCache[key])) {
-        const preAggregation = scheduledPreAggregations[preAggregationIndex];
-        queriesCache[key] = this.refreshQueriesForPreAggregation(
-          context, compilerApi, preAggregation, { ...queryingOptions, timezone }
-        ).then(
-          ({ groupedPartitions }) => (groupedPartitions[groupedPartitions.length - 1] || []).map(partition => {
-            let cascadedPartitions: PreAggregationDescription[] = [];
-
-            for (let j = 0; j < groupedPartitions.length - 1; j++) {
-              cascadedPartitions = cascadedPartitions.concat(groupedPartitions[j]);
-            }
-            cascadedPartitions.push(partition);
-            return cascadedPartitions;
-          })
-        ).catch(e => {
-          delete queriesCache[key];
-          throw e;
-        });
-      }
-      return queriesCache[key];
-    };
+    const queriesForPreAggregation = async (preAggregationIndex: number, timezone: string) => RefreshScheduler.partitionChains(
+      await this.cachedRefreshQueries(
+        context, compilerApi, scheduledPreAggregations[preAggregationIndex], { ...queryingOptions, timezone }, queriesCache
+      )
+    );
 
     const advance = async () => {
       const initialPreAggregationCursor = preAggregationCursor;
@@ -730,13 +742,30 @@ export class RefreshScheduler {
     compilerApi: CompilerApi,
     queryingOptions: ScheduledRefreshQueryingOptions
   ) {
-    const { securityContext } = context;
-    const { queryIteratorState, concurrency, workerIndices } = queryingOptions;
-
     await (await this.serverCore.getOrchestratorApi(context)).markRefreshActive();
 
+    const queriesCache: RefreshQueriesCache = {};
+
+    try {
+      await this.refreshPreAggregationsWithWorkers(context, compilerApi, queryingOptions, queriesCache);
+    } finally {
+      // Also after a pass that stops to wait for a build: the snapshots don't depend on how far it got.
+      // Workers split the partitions but each one checks every partition of a group, so one does it.
+      if (queryingOptions.workerIndices.includes(0)) {
+        await this.updateRefreshGroupSnapshots(context, compilerApi, queryingOptions, queriesCache);
+      }
+    }
+  }
+
+  protected async refreshPreAggregationsWithWorkers(
+    context: RequestContext,
+    compilerApi: CompilerApi,
+    queryingOptions: ScheduledRefreshQueryingOptions,
+    queriesCache: RefreshQueriesCache,
+  ) {
+    const { securityContext } = context;
+    const { queryIteratorState, concurrency, workerIndices } = queryingOptions;
     const preAggregationsLoadCacheByDataSource = {};
-    const queriesCache: { [key: string]: Promise<PreAggregationDescription[][]> } = {};
     await Promise.all(R.range(0, concurrency)
       .filter(workerIndex => workerIndices.indexOf(workerIndex) !== -1)
       .map(async workerIndex => {
@@ -806,11 +835,6 @@ export class RefreshScheduler {
 
     const orchestratorApi = await this.serverCore.getOrchestratorApi(context);
     await orchestratorApi.updateRefreshEndReached();
-
-    // Workers split the partitions but each one checks every partition of a group, so one does it
-    if (workerIndices.includes(0)) {
-      await this.updateRefreshGroupSnapshots(context, compilerApi, queryingOptions);
-    }
   }
 
   /**
@@ -820,7 +844,8 @@ export class RefreshScheduler {
   protected async updateRefreshGroupSnapshots(
     context: RequestContext,
     compilerApi: CompilerApi,
-    queryingOptions: ScheduledRefreshQueryingOptions
+    queryingOptions: ScheduledRefreshQueryingOptions,
+    queriesCache: RefreshQueriesCache,
   ) {
     const logError = (e: any, refreshGroup?: string) => {
       if (e?.error !== 'Continue wait') {
@@ -848,27 +873,25 @@ export class RefreshScheduler {
 
       await Promise.all(queryingOptions.timezones.map(timezone => Promise.all(grouped.map(async preAggregation => {
         try {
-          const { error, queryBody } = await this.refreshQueryBodyForPreAggregation(
-            context, compilerApi, preAggregation, { ...queryingOptions, timezone }
+          // The pass's own partitions, when it got to this pre-aggregation
+          const refreshQueries = await this.cachedRefreshQueries(
+            context, compilerApi, preAggregation, { ...queryingOptions, timezone }, queriesCache
           );
           // The refresh skips an unused pre-aggregation too
-          if (error === 'Unused pre-aggregation') {
+          if (refreshQueries.error === 'Unused pre-aggregation') {
             return;
-          } else if (error) {
-            throw new Error(error);
+          } else if (refreshQueries.error) {
+            throw new Error(refreshQueries.error);
           }
-          const description = queryBody.preAggregations.find(p => p.preAggregationId === preAggregation.id);
+          const description = refreshQueries.preAggregation;
           if (!description?.refreshGroup) {
             return;
           }
 
-          const { groupedPartitionPreAggregations } = await orchestratorApi.expandPartitionsInPreAggregations(queryBody);
-          const dependencies = groupedPartitionPreAggregations.slice(0, -1).flat();
-          const partitions = groupedPartitionPreAggregations[groupedPartitionPreAggregations.length - 1] || [];
           const key = preAggregations.refreshGroupSnapshotKey(description);
           membersBySnapshot[key] = (membersBySnapshot[key] || []).concat([{
             preAggregation: description,
-            partitions: partitions.map(partition => dependencies.concat([partition])),
+            partitions: RefreshScheduler.partitionChains(refreshQueries),
           }]);
         } catch (e) {
           logError(e, preAggregation.preAggregation.refreshGroup);
