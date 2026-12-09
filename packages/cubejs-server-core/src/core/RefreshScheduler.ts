@@ -814,45 +814,76 @@ export class RefreshScheduler {
   }
 
   /**
-   * Records the tables each refresh group serves, once a pass of the scheduler has been through
-   * every partition. See `PreAggregations.updateRefreshGroupSnapshot`.
+   * Records the tables each refresh group serves, once a pass has been through every partition.
+   * A group that fails is logged and left as it is: it neither stops the others nor fails the pass.
    */
   protected async updateRefreshGroupSnapshots(
     context: RequestContext,
     compilerApi: CompilerApi,
     queryingOptions: ScheduledRefreshQueryingOptions
   ) {
-    const grouped = (await compilerApi.scheduledPreAggregations()).filter(p => p.preAggregation.refreshGroup);
-    if (!grouped.length) {
-      return;
-    }
+    const logError = (e: any, refreshGroup?: string) => {
+      if (e?.error !== 'Continue wait') {
+        this.serverCore.logger('Refresh Group Snapshot Error', {
+          refreshGroup,
+          error: e?.stack || e?.error || e?.toString(),
+          securityContext: context.securityContext,
+          requestId: context.requestId,
+        });
+      }
+    };
 
-    const orchestratorApi = await this.serverCore.getOrchestratorApi(context);
-    const preAggregations = orchestratorApi.getQueryOrchestrator().getPreAggregations();
-    const membersBySnapshot: Record<string, RefreshGroupMember[]> = {};
-
-    await Promise.all(queryingOptions.timezones.map(timezone => Promise.all(grouped.map(async preAggregation => {
-      const { queryBody } = await this.refreshQueryBodyForPreAggregation(
-        context, compilerApi, preAggregation, { ...queryingOptions, timezone }
-      );
-      const description = queryBody?.preAggregations.find(p => p.preAggregationId === preAggregation.id);
-      if (!description?.refreshGroup) {
+    try {
+      const grouped = (await compilerApi.scheduledPreAggregations()).filter(p => p.preAggregation.refreshGroup);
+      if (!grouped.length) {
         return;
       }
 
-      const { groupedPartitionPreAggregations } = await orchestratorApi.expandPartitionsInPreAggregations(queryBody);
-      const dependencies = groupedPartitionPreAggregations.slice(0, -1).flat();
-      const partitions = groupedPartitionPreAggregations[groupedPartitionPreAggregations.length - 1] || [];
-      const key = preAggregations.refreshGroupSnapshotKey(description);
-      membersBySnapshot[key] = (membersBySnapshot[key] || []).concat([{
-        preAggregation: description,
-        partitions: partitions.map(partition => dependencies.concat([partition])),
-      }]);
-    }))));
+      const orchestratorApi = await this.serverCore.getOrchestratorApi(context);
+      const preAggregations = orchestratorApi.getQueryOrchestrator().getPreAggregations();
+      const membersBySnapshot: Record<string, RefreshGroupMember[]> = {};
+      // A group with a member that can't be expanded can't be checked as a whole
+      const failedSnapshots = new Set<string>();
 
-    await Promise.all(Object.values(membersBySnapshot).map(
-      members => preAggregations.updateRefreshGroupSnapshot(members, context.requestId)
-    ));
+      await Promise.all(queryingOptions.timezones.map(timezone => Promise.all(grouped.map(async preAggregation => {
+        let description: PreAggregationDescription | undefined;
+        try {
+          const { queryBody } = await this.refreshQueryBodyForPreAggregation(
+            context, compilerApi, preAggregation, { ...queryingOptions, timezone }
+          );
+          description = queryBody?.preAggregations.find(p => p.preAggregationId === preAggregation.id);
+          if (!description?.refreshGroup) {
+            return;
+          }
+
+          const { groupedPartitionPreAggregations } = await orchestratorApi.expandPartitionsInPreAggregations(queryBody);
+          const dependencies = groupedPartitionPreAggregations.slice(0, -1).flat();
+          const partitions = groupedPartitionPreAggregations[groupedPartitionPreAggregations.length - 1] || [];
+          const key = preAggregations.refreshGroupSnapshotKey(description);
+          membersBySnapshot[key] = (membersBySnapshot[key] || []).concat([{
+            preAggregation: description,
+            partitions: partitions.map(partition => dependencies.concat([partition])),
+          }]);
+        } catch (e) {
+          logError(e, preAggregation.preAggregation.refreshGroup);
+          if (description?.refreshGroup) {
+            failedSnapshots.add(preAggregations.refreshGroupSnapshotKey(description));
+          }
+        }
+      }))));
+
+      await Promise.all(Object.entries(membersBySnapshot)
+        .filter(([key]) => !failedSnapshots.has(key))
+        .map(async ([, members]) => {
+          try {
+            await preAggregations.updateRefreshGroupSnapshot(members, context.requestId);
+          } catch (e) {
+            logError(e, members[0].preAggregation.refreshGroup.id);
+          }
+        }));
+    } catch (e) {
+      logError(e);
+    }
   }
 
   public async buildPreAggregations(

@@ -518,6 +518,10 @@ class MockDriver extends BaseDriver {
       promise = promise.then(() => [{ max: '2020-12-31T01:00:00.000' }]);
     }
 
+    if (query.match(/min\(.*timestamp.*orders/)) {
+      promise = promise.then(() => [{ min: '2020-10-15T00:00:00.000' }]);
+    }
+
     if (query.match(/min\(.*timestamp.*bar/)) {
       promise = promise.then(() => [{ min: '2020-12-29T00:00:00.000' }]);
     }
@@ -828,18 +832,34 @@ describe('Refresh Scheduler', () => {
       'stb_pre_aggregations.orders_daily',
       'stb_pre_aggregations.returns_total',
     ]);
-    expect(first['stb_pre_aggregations.orders_daily']).toHaveLength(1);
+    // October to December
+    expect(first['stb_pre_aggregations.orders_daily']).toHaveLength(3);
     expect(first['stb_pre_aggregations.returns_total']).toHaveLength(1);
+    const unionOf = (tables: string[]) => `(${tables.map(t => `SELECT * FROM ${t}`).join(' UNION ALL ')})`;
     expect(await servedTables()).toEqual({
-      'stb_pre_aggregations.orders_daily': first['stb_pre_aggregations.orders_daily'][0],
+      'stb_pre_aggregations.orders_daily': unionOf(first['stb_pre_aggregations.orders_daily']),
       'stb_pre_aggregations.returns_total': first['stb_pre_aggregations.returns_total'][0],
     });
+
+    // A date range reads only the partitions it overlaps
+    const { preAggregationsTablesToTempTables: inRange } = await preAggregations.loadAllPreAggregationsIfNeeded({
+      preAggregations: (await compilerApi.getSql(<NormalizedQuery>{
+        measures: ['Orders.count'],
+        timeDimensions: [{ dimension: 'Orders.time', granularity: 'day', dateRange: ['2020-11-10', '2020-12-05'] }],
+        timezone: 'UTC',
+      })).preAggregations,
+      requestId: 'refresh-group-in-range',
+    });
+    expect(inRange.map(([, { targetTableName }]) => targetTableName)).toEqual([
+      unionOf(first['stb_pre_aggregations.orders_daily'].filter(t => /orders_daily2020(11|12)/.test(t))),
+    ]);
 
     // The group's refresh key is the same: a rebuilt table replaces its entry right away
     mockDriver.refreshKeyValues.daily_version = 2;
     await refresh();
     const second = await snapshotTables();
-    expect(second['stb_pre_aggregations.orders_daily']).not.toEqual(first['stb_pre_aggregations.orders_daily']);
+    // Each partition was rebuilt
+    second['stb_pre_aggregations.orders_daily'].forEach(t => expect(first['stb_pre_aggregations.orders_daily']).not.toContain(t));
     expect(second['stb_pre_aggregations.returns_total']).toEqual(first['stb_pre_aggregations.returns_total']);
 
     // A new value of the group's key rebuilds the whole group, even with the members' own keys
@@ -849,11 +869,11 @@ describe('Refresh Scheduler', () => {
     mockDriver.shouldFailQuery = true;
     await refresh();
     const dailyBuilds = mockDriver.createdTables.filter(t => t.tableName.startsWith('stb_pre_aggregations.orders_daily'));
-    expect(dailyBuilds).toHaveLength(3);
+    expect(dailyBuilds).toHaveLength(9);
     expect(await snapshotTables()).toEqual(second);
     expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 1 }]]);
     expect(await servedTables()).toEqual({
-      'stb_pre_aggregations.orders_daily': second['stb_pre_aggregations.orders_daily'][0],
+      'stb_pre_aggregations.orders_daily': unionOf(second['stb_pre_aggregations.orders_daily']),
       'stb_pre_aggregations.returns_total': second['stb_pre_aggregations.returns_total'][0],
     });
     // A newer version of a member isn't dropped while the snapshot names an older one
@@ -865,7 +885,7 @@ describe('Refresh Scheduler', () => {
     await mockDriver.delay(2000);
     await refresh();
     const third = await snapshotTables();
-    expect(third['stb_pre_aggregations.orders_daily']).not.toEqual(second['stb_pre_aggregations.orders_daily']);
+    third['stb_pre_aggregations.orders_daily'].forEach(t => expect(second['stb_pre_aggregations.orders_daily']).not.toContain(t));
     expect(third['stb_pre_aggregations.returns_total']).not.toEqual(second['stb_pre_aggregations.returns_total']);
     expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 2 }]]);
 
@@ -881,9 +901,22 @@ describe('Refresh Scheduler', () => {
       requestId: 'refresh-group-out-of-range',
     });
     expect(preAggregationsTablesToTempTables.map(([, { targetTableName }]) => targetTableName)).toEqual([
-      `(SELECT * FROM ${third['stb_pre_aggregations.orders_daily'][0]} WHERE 1 = 0)`,
+      `(SELECT * FROM ${third['stb_pre_aggregations.orders_daily'][2]} WHERE 1 = 0)`,
     ]);
     expect(mockDriver.createdTables).toHaveLength(createdTables);
+
+    // A group that fails to update neither fails the pass nor changes its snapshot
+    const update = jest.spyOn(preAggregations, 'updateRefreshGroupSnapshot').mockRejectedValueOnce(new Error('Group failed'));
+    try {
+      const { finished } = await refreshScheduler.runScheduledRefresh({ ...ctx, requestId: 'refresh-group-failure' }, {
+        concurrency: 1, workerIndices: [0], timezones: ['UTC'],
+      });
+      expect(finished).toBe(true);
+      expect(update).toHaveBeenCalled();
+      expect(await snapshotTables()).toEqual(third);
+    } finally {
+      update.mockRestore();
+    }
   });
 
   test('Manual build', async () => {

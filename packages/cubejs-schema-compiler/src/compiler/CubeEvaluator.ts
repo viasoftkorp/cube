@@ -1252,9 +1252,6 @@ export class CubeEvaluator extends CubeSymbols {
     }
   }
 
-  /**
-   * The refresh group a `cube.group` path names, or `undefined` when there is none.
-   */
   public refreshGroupByPath(path: string): (RefreshGroupDefinition & { cube: string, id: string }) | undefined {
     const separator = path.lastIndexOf('.');
     const cubeName = path.substring(0, separator);

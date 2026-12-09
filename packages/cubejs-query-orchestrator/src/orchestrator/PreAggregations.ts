@@ -506,19 +506,9 @@ export class PreAggregations {
   }
 
   /**
-   * Records the tables the members of a refresh group serve, run by the refresh scheduler once
-   * it has been through every partition of the group. Nothing is built: each partition is
-   * checked as a dry-run job would be.
-   *
-   * The group's refresh key is one of each member's refresh keys, so a table's version tells
-   * which value of it the table was built for.
-   * - Every partition has the version its refresh keys call for, all for the same value of the
-   *   group's key: the snapshot takes all of them, for that value.
-   * - Otherwise a partition built for the value the snapshot has replaces its entry, as the group
-   *   stays at that value. The snapshot keeps the others until the whole group is built for a
-   *   new value.
-   *
-   * Returns the snapshot now in place, if any.
+   * Records the tables a refresh group serves. Nothing is built: each partition is checked as a
+   * dry-run job would be. The group's refresh keys are the last of each member's, so a table's
+   * version tells which value of them it was built for.
    */
   public async updateRefreshGroupSnapshot(
     members: RefreshGroupMember[],
@@ -594,10 +584,8 @@ export class PreAggregations {
   }
 
   /**
-   * Serves a pre-aggregation of a refresh group from the group's snapshot. A partition the
-   * snapshot doesn't have, or whose table is gone, holds no data rather than failing the query.
-   * Returns `null` when the snapshot can't serve it: there is no snapshot, it was taken for
-   * another structure of the pre-aggregation, or none of its tables exist.
+   * `null` when the snapshot can't serve the pre-aggregation, so it loads as usual. A partition
+   * the snapshot lacks, or whose table is gone, holds no data.
    */
   protected async loadFromRefreshGroupSnapshot(
     preAggregation: PreAggregationDescription,

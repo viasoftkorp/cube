@@ -1436,13 +1436,15 @@ cube(`orders`, {
 ### `refresh_group`
 
 Puts the pre-aggregation into a [refresh group][ref-cube-refresh-groups]:
-queries read the tables that every pre-aggregation of the group had at the end
-of the same completed refresh. Reference a group of the same cube by its name,
+queries read the tables that every pre-aggregation of the group had for the
+same value of the group's `refresh_key`. Reference a group of the same cube by its name,
 or a group of another cube as `cube_name.group_name`.
 
 Only `rollup` and `original_sql` pre-aggregations with
 [`scheduled_refresh`][self-scheduled-refresh] can join a refresh group. For a
-`rollup_join` or `rollup_lambda`, put the rollups it references into the group.
+`rollup_join`, put the rollups it references into the group. Queries served
+through a `rollup_lambda` don't read from refresh groups, even when the rollups
+it references belong to one.
 
 ```yaml
 pre_aggregations:
