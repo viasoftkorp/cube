@@ -648,7 +648,8 @@ cache driver (Cube Store in production):
   refreshed for the same value of the group's `refresh_key`, queries switch to
   all of these tables at once.
 - While the group's `refresh_key` keeps its value, a table rebuilt by its own
-  refresh key is served from the end of the refresh worker run that built it.
+  refresh key is served from the end of the first refresh worker run that
+  finds its build finished.
 - Once the group's `refresh_key` changes, queries keep reading the tables
   recorded for its previous value until the whole group is refreshed.
 

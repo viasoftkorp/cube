@@ -129,6 +129,20 @@ describe('Refresh groups', () => {
     await expect(compiler.compile()).rejects.toThrow(/has a refresh_group but no scheduled_refresh/);
   });
 
+  it('rejects a rollup_lambda in a group without the advice for a rollup_join', async () => {
+    const { compiler } = prepareYamlCompiler(`${ordersYaml('etl')}
+      - name: lambda
+        type: rollup_lambda
+        rollups:
+          - daily
+        refresh_group: etl
+`);
+
+    const error = compiler.compile();
+    await expect(error).rejects.toThrow(/\(preAggregations\.lambda\.refreshGroup = etl\) is not allowed/);
+    await expect(error).rejects.not.toThrow(/put the rollups it references in the group/);
+  });
+
   it('rejects a group defined twice', async () => {
     const { compiler } = prepareYamlCompiler(
       ordersYaml('etl').replace('    measures:', `      - name: etl
