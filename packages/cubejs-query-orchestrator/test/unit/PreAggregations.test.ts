@@ -2370,8 +2370,8 @@ describe('PreAggregations', () => {
         refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [['SELECT 1', []]] },
       });
       const groupKey = new Date('2024-01-01T00:00:00.000Z');
-      // As the cache store gives back the record of the newest built table
-      await preAggregations.setRefreshGroupTableKeyValues('stb_pre_aggregations.orders_total_c_s_1', [[{ refresh_key: groupKey.toISOString() }]]);
+      // As its build records it, with the in-memory cache driver keeping what it is given
+      await preAggregations.setRefreshGroupTableKeyValues('stb_pre_aggregations.orders_total_c_s_1', [[{ refresh_key: groupKey }]]);
       const loadAll = jest.spyOn(preAggregations, 'loadAllPreAggregationsIfNeeded').mockImplementation(async ({ preAggregations: list }) => ({
         preAggregationsTablesToTempTables: list.map(p => [p.tableName, p.tableName === daily.tableName ? {
           targetTableName: `${p.tableName}_c_s_1`,

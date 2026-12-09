@@ -263,6 +263,14 @@ export type RefreshGroupSnapshot = {
   }>;
 };
 
+const RefreshGroupKeyValues = {
+  /**
+   * The form Cube Store gives values back in, whatever the cache driver: values a driver returns
+   * as objects, such as dates, then compare equal to the ones recorded for another table.
+   */
+  normalize: (values: unknown[]): unknown[] => JSON.parse(JSON.stringify(values)),
+};
+
 /**
  * A pre-aggregation of a refresh group, as the refresh scheduler expands it.
  */
@@ -518,7 +526,7 @@ export class PreAggregations {
   public async setRefreshGroupTableKeyValues(targetTableName: string, refreshKeyValues: unknown[]): Promise<void> {
     await this.queryCache.getCacheDriver().set(
       this.refreshGroupTableKey(targetTableName),
-      refreshKeyValues,
+      RefreshGroupKeyValues.normalize(refreshKeyValues),
       this.touchTablePersistTime
     );
   }
@@ -587,11 +595,10 @@ export class PreAggregations {
           dryRun: true,
         });
         const [[, result]] = preAggregationsTablesToTempTables;
-        // The group's refresh keys come last. In the form the cache store gives back, so that they
-        // compare equal to the values recorded for another table, such as a date the driver returns.
-        const groupKeyValues: unknown[] = JSON.parse(JSON.stringify(
+        // The group's refresh keys come last
+        const groupKeyValues = RefreshGroupKeyValues.normalize(
           result.refreshKeyValues.slice(result.refreshKeyValues.length - groupKeyCount)
-        ));
+        );
         const partition = (built: Pick<LoadPreAggregationResult, 'targetTableName' | 'lastUpdatedAt' | 'buildRangeEnd'>) => (<RefreshGroupSnapshotPartition>{
           tableName: target.tableName,
           targetTableName: built.targetTableName,
