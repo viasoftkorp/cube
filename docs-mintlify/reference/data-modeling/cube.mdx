@@ -637,16 +637,23 @@ different times. A pre-aggregation joins a group with its
 parameter; pre-aggregations of any cube can join it.
 
 Each group has a `name` and a `refresh_key`, written as the cube's
-[`refresh_key`](#refresh_key) with `sql` or `every`. Pre-aggregations of the
-group are still refreshed by their own refresh keys. After each run of the
-refresh worker, Cube records which tables the group serves, in Cube Store:
+[`refresh_key`](#refresh_key) with `sql` or `every`. A pre-aggregation of the
+group is refreshed when its own refresh key changes, and every pre-aggregation
+of the group is refreshed when the group's `refresh_key` changes. After each
+run of the refresh worker, Cube records which tables the group serves, in Cube
+Store:
 
 - When every partition of every pre-aggregation of the group has been
-  refreshed, queries switch to all of these tables at once.
-- While the group's `refresh_key` keeps its value, each rebuilt table is served
-  as soon as it is ready.
+  refreshed for the same value of the group's `refresh_key`, queries switch to
+  all of these tables at once.
+- While the group's `refresh_key` keeps its value, a table rebuilt by its own
+  refresh key is served as soon as it is ready.
 - Once the group's `refresh_key` changes, queries keep reading the tables
   recorded for its previous value until the whole group is refreshed.
+
+The group's `refresh_key` runs in the data source of each of its
+pre-aggregations, so they all have to be in the data source of the cube that
+defines the group.
 
 A partition the group's tables don't include returns no data instead of an
 error.

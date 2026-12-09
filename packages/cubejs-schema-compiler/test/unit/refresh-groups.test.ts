@@ -37,15 +37,10 @@ describe('Refresh groups', () => {
     });
     const [description] = query.preAggregations!.preAggregationsDescription();
 
-    expect(description.refreshGroup).toEqual({
-      id: 'orders.etl',
-      dataSource: 'default',
-      invalidateKeyQueries: [[
-        'SELECT MAX(loaded_at) FROM etl_runs',
-        [],
-        { external: false, renewalThreshold: 10 },
-      ]],
-    });
+    const groupKeyQuery = ['SELECT MAX(loaded_at) FROM etl_runs', [], { external: false, renewalThreshold: 10 }];
+    expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery] });
+    // A new value of the group's key rebuilds every pre-aggregation of the group
+    expect(description.invalidateKeyQueries[description.invalidateKeyQueries.length - 1]).toEqual(groupKeyQuery);
   });
 
   it('renders an every refresh key', async () => {
@@ -83,6 +78,26 @@ describe('Refresh groups', () => {
 
     await expect(compiler.compile()).rejects.toThrow(
       /Pre-aggregation 'orders.daily' references refresh group 'orders.missing', which is not defined/
+    );
+  });
+
+  it('rejects a group of another data source', async () => {
+    const { compiler } = prepareYamlCompiler(`${ordersYaml('etl')}
+  - name: returns
+    sql_table: returns
+    data_source: other
+    measures:
+      - name: count
+        type: count
+    pre_aggregations:
+      - name: total
+        measures:
+          - count
+        refresh_group: orders.etl
+`);
+
+    await expect(compiler.compile()).rejects.toThrow(
+      /Pre-aggregation 'returns.total' references refresh group 'orders.etl' of another data source/
     );
   });
 

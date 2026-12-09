@@ -842,12 +842,16 @@ describe('Refresh Scheduler', () => {
     expect(second['stb_pre_aggregations.orders_daily']).not.toEqual(first['stb_pre_aggregations.orders_daily']);
     expect(second['stb_pre_aggregations.returns_total']).toEqual(first['stb_pre_aggregations.returns_total']);
 
-    // A new version of the group: until every member has its table, the group serves the old ones
-    mockDriver.refreshKeyValues = { group_version: 2, daily_version: 3, total_version: 2 };
+    // A new value of the group's key rebuilds the whole group, even with the members' own keys
+    // unchanged. Until every member is rebuilt, the group serves the tables of the old value.
+    mockDriver.refreshKeyValues.group_version = 2;
     mockDriver.failQueryPattern = /returns/;
     mockDriver.shouldFailQuery = true;
     await refresh();
+    const dailyBuilds = mockDriver.createdTables.filter(t => t.tableName.startsWith('stb_pre_aggregations.orders_daily'));
+    expect(dailyBuilds).toHaveLength(3);
     expect(await snapshotTables()).toEqual(second);
+    expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 1 }]]);
     expect(await servedTables()).toEqual({
       'stb_pre_aggregations.orders_daily': second['stb_pre_aggregations.orders_daily'][0],
       'stb_pre_aggregations.returns_total': second['stb_pre_aggregations.returns_total'][0],

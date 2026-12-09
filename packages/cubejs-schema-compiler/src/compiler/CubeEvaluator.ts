@@ -1240,6 +1240,11 @@ export class CubeEvaluator extends CubeSymbols {
         );
       } else if (!this.refreshGroupByPath(path)) {
         errorReporter.error(`Pre-aggregation '${preAggregationId}' references refresh group '${path}', which is not defined`);
+      } else if ((cube.dataSource || 'default') !== this.cubeDataSource(this.refreshGroupByPath(path)!.cube)) {
+        // The group's refresh key runs as one of the pre-aggregation's own
+        errorReporter.error(
+          `Pre-aggregation '${preAggregationId}' references refresh group '${path}' of another data source`
+        );
       } else if (preAggregation.refreshGroup !== path) {
         // An inherited pre-aggregation is shared with the parent cube
         cube.preAggregations[preAggregationName] = { ...preAggregation, refreshGroup: path };

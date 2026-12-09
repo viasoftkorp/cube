@@ -517,9 +517,16 @@ export class PreAggregations {
     const tableName = this.preAggregationTableName(cube, preAggregationName, preAggregation);
     // originalSql refresh keys are cube-level, render them in the dialect its SQL is evaluated in
     const invalidateKeyQuery = preAggregation.type === 'originalSql' ? queryForSqlEvaluation : this.query;
-    const invalidateKeyQueries = invalidateKeyQuery.preAggregationInvalidateKeyQueries(cube, preAggregation, preAggregationName, queryForSqlEvaluation);
+    // A refresh group's key is one of its members' refresh keys: a new value of it rebuilds the whole group,
+    // and each table's version tells which value of it the table was built for
+    const refreshGroupKeyQueries = preAggregation.refreshGroup
+      ? this.query.refreshGroupInvalidateKeyQueries(preAggregation.refreshGroup)
+      : [];
+    const invalidateKeyQueries = invalidateKeyQuery.preAggregationInvalidateKeyQueries(cube, preAggregation, preAggregationName, queryForSqlEvaluation)
+      .concat(refreshGroupKeyQueries);
     // Atm this is only defined in KsqlQuery but without it partitions are recreated on every refresh
-    const partitionInvalidateKeyQueries = queryForSqlEvaluation.partitionInvalidateKeyQueries?.(cube, preAggregation);
+    const partitionInvalidateKeyQueries = (queryForSqlEvaluation.partitionInvalidateKeyQueries?.(cube, preAggregation) as unknown[][] | undefined)
+      ?.concat(refreshGroupKeyQueries);
 
     let uniqueKeyColumns: string[] | null = null;
     if (preAggregation.type === 'rollup') {
@@ -598,8 +605,7 @@ export class PreAggregations {
       lastRollupLambda: rollup?.lastRollupLambda,
       refreshGroup: preAggregation.refreshGroup && {
         id: preAggregation.refreshGroup,
-        dataSource: this.query.cubeEvaluator.cubeDataSource(preAggregation.refreshGroup),
-        invalidateKeyQueries: this.query.refreshGroupInvalidateKeyQueries(preAggregation.refreshGroup),
+        invalidateKeyQueries: refreshGroupKeyQueries,
       },
     };
   }

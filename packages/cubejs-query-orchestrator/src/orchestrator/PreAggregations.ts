@@ -2,7 +2,7 @@ import R from 'ramda';
 import crypto from 'crypto';
 import { getEnv, LoggerFn } from '@cubejs-backend/shared';
 
-import { BaseDriver, CreateTableIndex, InlineTable, QueuePriority, TableColumn, } from '@cubejs-backend/base-driver';
+import { BaseDriver, CreateTableIndex, InlineTable, TableColumn, } from '@cubejs-backend/base-driver';
 import type { QueryKeyHash, TableQueryResult } from '@cubejs-backend/base-driver';
 import { CubeStoreDriver } from '@cubejs-backend/cubestore-driver';
 import { LRUCache } from 'lru-cache';
@@ -231,8 +231,7 @@ export type LambdaQuery = {
 export type RefreshGroupDescription = {
   /** `cube.group` */
   id: string;
-  /** Data source the refresh key queries run in */
-  dataSource: string;
+  /** The group's refresh keys, the last of the pre-aggregation's `invalidateKeyQueries` */
   invalidateKeyQueries: QueryWithParams[];
 };
 
@@ -511,11 +510,13 @@ export class PreAggregations {
    * it has been through every partition of the group. Nothing is built: each partition is
    * checked as a dry-run job would be.
    *
-   * - Every partition has the version its refresh keys call for: the snapshot takes all of them.
-   * - Some don't, and the group's refresh key hasn't changed since the snapshot: the ones that
-   *   do replace their entries, as the group stays at the same version.
-   * - Some don't, and the refresh key has changed: the snapshot stays as it is until the whole
-   *   group is refreshed for the new version.
+   * The group's refresh key is one of each member's refresh keys, so a table's version tells
+   * which value of it the table was built for.
+   * - Every partition has the version its refresh keys call for, all for the same value of the
+   *   group's key: the snapshot takes all of them, for that value.
+   * - Otherwise a partition built for the value the snapshot has replaces its entry, as the group
+   *   stays at that value. The snapshot keeps the others until the whole group is built for a
+   *   new value.
    *
    * Returns the snapshot now in place, if any.
    */
@@ -524,20 +525,10 @@ export class PreAggregations {
     requestId: string,
   ): Promise<RefreshGroupSnapshot | null> {
     const [{ preAggregation: first }] = members;
-    const { refreshGroup } = first;
     const key = this.refreshGroupSnapshotKey(first);
+    const groupKeyCount = first.refreshGroup.invalidateKeyQueries.length;
 
     const loadCacheByDataSource: Record<string, PreAggregationLoadCache> = {};
-    const groupLoadCache = new PreAggregationLoadCache(
-      () => this.driverFactory(refreshGroup.dataSource || 'default', true),
-      this.queryCache,
-      this,
-      { requestId, dataSource: refreshGroup.dataSource || 'default' }
-    );
-    const refreshKeyValues = await Promise.all(
-      refreshGroup.invalidateKeyQueries.map(keyQuery => groupLoadCache.keyQueryResult(keyQuery, true, QueuePriority.Background))
-    );
-
     const resolved = await Promise.all(members.map(async ({ preAggregation, partitions }) => ({
       preAggregation,
       partitions: await Promise.all(partitions.map(async chain => {
@@ -552,6 +543,8 @@ export class PreAggregations {
         const [, result] = preAggregationsTablesToTempTables[preAggregationsTablesToTempTables.length - 1];
         return {
           done: result.versionStatus === 'done',
+          // The group's refresh keys come last
+          groupKeyValues: result.refreshKeyValues.slice(result.refreshKeyValues.length - groupKeyCount),
           partition: <RefreshGroupSnapshotPartition>{
             tableName: target.tableName,
             targetTableName: result.targetTableName,
@@ -564,11 +557,13 @@ export class PreAggregations {
     })));
 
     const existing = await this.getRefreshGroupSnapshot(key);
-    const complete = resolved.every(member => member.partitions.every(p => p.done));
-    const sameVersion = !!existing && R.equals(existing.refreshKeyValues, refreshKeyValues);
+    const all = resolved.flatMap(member => member.partitions);
+    const complete = all.length > 0 &&
+      all.every(p => p.done && R.equals(p.groupKeyValues, all[0].groupKeyValues));
+    const refreshKeyValues = complete ? all[0].groupKeyValues : existing?.refreshKeyValues;
 
     let snapshot: RefreshGroupSnapshot | null = existing;
-    if (complete || sameVersion) {
+    if (refreshKeyValues) {
       snapshot = {
         refreshKeyValues,
         updatedAt: new Date().getTime(),
@@ -579,8 +574,10 @@ export class PreAggregations {
           return [preAggregation.tableName, {
             structureVersion,
             partitions: partitions
-              .map(({ done, partition }) => (
-                done ? partition : previousPartitions.find(p => p.tableName === partition.tableName)
+              .map(({ done, groupKeyValues, partition }) => (
+                done && R.equals(groupKeyValues, refreshKeyValues)
+                  ? partition
+                  : previousPartitions.find(p => p.tableName === partition.tableName)
               ))
               .filter(Boolean),
           }];
