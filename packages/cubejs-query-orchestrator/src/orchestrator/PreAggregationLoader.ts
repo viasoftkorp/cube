@@ -446,18 +446,33 @@ export class PreAggregationLoader {
       last_updated_at: new Date().getTime(),
       naming_version: 2,
     };
-    const builtStructure = versionEntries.versionEntries.some(entry => (
+    const sameStructure = versionEntries.versionEntries.filter(entry => (
       entry.table_name === this.preAggregation.tableName &&
       entry.structure_version === structureVersion &&
       this.targetTableName(entry) !== builtTableName
     ));
+    let latestBuilt: VersionEntry | undefined;
+    if (this.preAggregation.refreshGroup) {
+      // Newest first; a build record means the table is being built or its build failed
+      for (const entry of sameStructure) {
+        if (!await this.preAggregations.getPreAggregationBuildStatus(this.targetTableName(entry))) {
+          latestBuilt = entry;
+          break;
+        }
+      }
+    }
 
     return {
       targetTableName: this.targetTableName(targetVersionEntry),
       refreshKeyValues: [],
       lastUpdatedAt: targetVersionEntry.last_updated_at,
       buildRangeEnd: this.preAggregation.buildRangeEnd,
-      versionStatus: builtStructure ? 'outdated' : 'missing_partition',
+      versionStatus: sameStructure.length ? 'outdated' : 'missing_partition',
+      latestBuilt: latestBuilt && {
+        targetTableName: this.targetTableName(latestBuilt),
+        lastUpdatedAt: latestBuilt.last_updated_at,
+        buildRangeEnd: latestBuilt.build_range_end,
+      },
     };
   }
 
@@ -526,6 +541,14 @@ export class PreAggregationLoader {
   }
 
   protected async executeInQueue(invalidationKeys: InvalidationKeys, priority: QueuePriority, newVersionEntry: VersionEntry) {
+    const { refreshGroup } = this.preAggregation;
+    if (refreshGroup) {
+      // The group's refresh keys come last
+      await this.preAggregations.setRefreshGroupTableKeyValues(
+        this.targetTableName(newVersionEntry),
+        invalidationKeys.slice(invalidationKeys.length - refreshGroup.invalidateKeyQueries.length),
+      );
+    }
     const queue = await this.preAggregations.getQueue(this.preAggregation.dataSource);
     return queue.executeInQueue(
       'query',

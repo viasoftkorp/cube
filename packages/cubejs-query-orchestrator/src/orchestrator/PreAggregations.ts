@@ -202,6 +202,8 @@ export type LoadPreAggregationResult = {
    * of the same structure (`outdated`), or nothing built (`missing_partition`).
    */
   versionStatus?: PreAggregationVersionStatus;
+  /** Set by a dry-run build job that isn't `done`: the newest table built for the same structure */
+  latestBuilt?: Pick<LoadPreAggregationResult, 'targetTableName' | 'lastUpdatedAt' | 'buildRangeEnd'>;
   lambdaTable?: InlineTable;
   queryKey?: PreAggregationQueryKey;
   rollupLambdaId?: string;
@@ -493,6 +495,26 @@ export class PreAggregations {
     await this.queryCache.getCacheDriver().set(key, snapshot, this.touchTablePersistTime);
   }
 
+  protected refreshGroupTableKey(targetTableName: string): string {
+    return this.queryCache.getKey('SQL_PRE_AGGREGATIONS_TABLE_REFRESH_GROUP_KEY', targetTableName);
+  }
+
+  /**
+   * The values of its group's refresh keys a table is built for. A table's version can't tell
+   * them once the pre-aggregation's own refresh keys have changed too.
+   */
+  public async setRefreshGroupTableKeyValues(targetTableName: string, refreshKeyValues: unknown[]): Promise<void> {
+    await this.queryCache.getCacheDriver().set(
+      this.refreshGroupTableKey(targetTableName),
+      refreshKeyValues,
+      this.touchTablePersistTime
+    );
+  }
+
+  public async getRefreshGroupTableKeyValues(targetTableName: string): Promise<unknown[] | null> {
+    return await this.queryCache.getCacheDriver().get(this.refreshGroupTableKey(targetTableName)) || null;
+  }
+
   /**
    * Tables of every refresh group snapshot. Dropping orphaned tables keeps them, as queries read
    * them for as long as the snapshot lasts, even after newer versions are built.
@@ -531,25 +553,34 @@ export class PreAggregations {
         });
         const target = chain[chain.length - 1];
         const [, result] = preAggregationsTablesToTempTables[preAggregationsTablesToTempTables.length - 1];
+        // The group's refresh keys come last
+        const groupKeyValues = result.refreshKeyValues.slice(result.refreshKeyValues.length - groupKeyCount);
+        const partition = (built: Pick<LoadPreAggregationResult, 'targetTableName' | 'lastUpdatedAt' | 'buildRangeEnd'>) => (<RefreshGroupSnapshotPartition>{
+          tableName: target.tableName,
+          targetTableName: built.targetTableName,
+          buildRange: target.partitionGranularity ? [target.buildRangeStart, target.buildRangeEnd] : undefined,
+          buildRangeEnd: built.buildRangeEnd,
+          lastUpdatedAt: built.lastUpdatedAt,
+        });
+        if (result.versionStatus === 'done') {
+          return { tableName: target.tableName, groupKeyValues, built: { groupKeyValues, partition: partition(result) } };
+        }
+        // Its own refresh keys may have changed since the newest table was built for the group's
+        const builtGroupKeyValues = result.latestBuilt &&
+          await this.getRefreshGroupTableKeyValues(result.latestBuilt.targetTableName);
         return {
-          done: result.versionStatus === 'done',
-          // The group's refresh keys come last
-          groupKeyValues: result.refreshKeyValues.slice(result.refreshKeyValues.length - groupKeyCount),
-          partition: <RefreshGroupSnapshotPartition>{
-            tableName: target.tableName,
-            targetTableName: result.targetTableName,
-            buildRange: target.partitionGranularity ? [target.buildRangeStart, target.buildRangeEnd] : undefined,
-            buildRangeEnd: result.buildRangeEnd,
-            lastUpdatedAt: result.lastUpdatedAt,
-          },
+          tableName: target.tableName,
+          groupKeyValues,
+          built: builtGroupKeyValues ? { groupKeyValues: builtGroupKeyValues, partition: partition(result.latestBuilt) } : null,
         };
       })),
     })));
 
     const existing = await this.getRefreshGroupSnapshot(key);
     const all = resolved.flatMap(member => member.partitions);
-    const complete = all.length > 0 &&
-      all.every(p => p.done && R.equals(p.groupKeyValues, all[0].groupKeyValues));
+    const complete = all.length > 0 && all.every(p => (
+      R.equals(p.groupKeyValues, all[0].groupKeyValues) && R.equals(p.built?.groupKeyValues, p.groupKeyValues)
+    ));
     const refreshKeyValues = complete ? all[0].groupKeyValues : existing?.refreshKeyValues;
 
     let snapshot: RefreshGroupSnapshot | null = existing;
@@ -564,10 +595,10 @@ export class PreAggregations {
           return [preAggregation.tableName, {
             structureVersion,
             partitions: partitions
-              .map(({ done, groupKeyValues, partition }) => (
-                done && R.equals(groupKeyValues, refreshKeyValues)
-                  ? partition
-                  : previousPartitions.find(p => p.tableName === partition.tableName)
+              .map(({ tableName, built }) => (
+                built && R.equals(built.groupKeyValues, refreshKeyValues)
+                  ? built.partition
+                  : previousPartitions.find(p => p.tableName === tableName)
               ))
               .filter(Boolean),
           }];

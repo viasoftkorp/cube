@@ -907,6 +907,7 @@ describe('Refresh Scheduler', () => {
 
     // A group that fails to update neither fails the pass nor changes its snapshot
     const update = jest.spyOn(preAggregations, 'updateRefreshGroupSnapshot').mockRejectedValueOnce(new Error('Group failed'));
+
     try {
       const { finished } = await refreshScheduler.runScheduledRefresh({ ...ctx, requestId: 'refresh-group-failure' }, {
         concurrency: 1, workerIndices: [0], timezones: ['UTC'],
@@ -917,6 +918,67 @@ describe('Refresh Scheduler', () => {
     } finally {
       update.mockRestore();
     }
+
+    // Builds tables for new key values, with snapshot updates held off
+    const refreshWithoutSnapshot = async () => {
+      const skip = jest.spyOn(preAggregations, 'updateRefreshGroupSnapshot').mockResolvedValue(null);
+
+      try {
+        await refresh();
+      } finally {
+        skip.mockRestore();
+      }
+    };
+
+    // A member that fails before its partitions are known holds its group back
+    mockDriver.refreshKeyValues.group_version = 3;
+    await refreshWithoutSnapshot();
+    // It fails only once the pass has been through every partition, as the group is checked
+    let passEnded = false;
+    const updateRefreshEndReached = orchestratorApi.updateRefreshEndReached.bind(orchestratorApi);
+    const endReached = jest.spyOn(orchestratorApi, 'updateRefreshEndReached').mockImplementation(async () => {
+      const result = await updateRefreshEndReached();
+      passEnded = true;
+      return result;
+    });
+    const getSql = compilerApi.getSql.bind(compilerApi);
+    const failReturns = jest.spyOn(compilerApi, 'getSql').mockImplementation((query, options) => (
+      passEnded && (<NormalizedQuery & { preAggregationId?: string }>query).preAggregationId === 'Returns.total'
+        ? Promise.reject(new Error('Returns failed'))
+        : getSql(query, options)
+    ));
+
+    try {
+      await refresh();
+      expect(passEnded).toBe(true);
+    } finally {
+      failReturns.mockRestore();
+      endReached.mockRestore();
+    }
+    expect(await snapshotTables()).toEqual(third);
+    expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 2 }]]);
+
+    // A member's own key changing again after its tables are built for the group's new value
+    // doesn't keep the group from switching to them
+    mockDriver.refreshKeyValues.group_version = 4;
+    await refreshWithoutSnapshot();
+    const builtForGroup = mockDriver.tables.filter(t => t.startsWith('stb_pre_aggregations.orders_daily'));
+    mockDriver.refreshKeyValues.daily_version = 3;
+    mockDriver.failQueryPattern = /orders_daily/;
+    mockDriver.shouldFailQuery = true;
+
+    try {
+      await refresh();
+    } finally {
+      mockDriver.shouldFailQuery = false;
+    }
+    expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 4 }]]);
+    const fourth = await snapshotTables();
+    expect(fourth['stb_pre_aggregations.orders_daily']).toHaveLength(3);
+    fourth['stb_pre_aggregations.orders_daily'].forEach(t => {
+      expect(builtForGroup).toContain(t);
+      expect(third['stb_pre_aggregations.orders_daily']).not.toContain(t);
+    });
   });
 
   test('Manual build', async () => {

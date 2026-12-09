@@ -843,15 +843,21 @@ export class RefreshScheduler {
       const preAggregations = orchestratorApi.getQueryOrchestrator().getPreAggregations();
       const membersBySnapshot: Record<string, RefreshGroupMember[]> = {};
       // A group with a member that can't be expanded can't be checked as a whole
-      const failedSnapshots = new Set<string>();
+      const failedGroups = new Set<string>();
+      const groupKey = (refreshGroup: string, timezone: string) => JSON.stringify([refreshGroup, timezone]);
 
       await Promise.all(queryingOptions.timezones.map(timezone => Promise.all(grouped.map(async preAggregation => {
-        let description: PreAggregationDescription | undefined;
         try {
-          const { queryBody } = await this.refreshQueryBodyForPreAggregation(
+          const { error, queryBody } = await this.refreshQueryBodyForPreAggregation(
             context, compilerApi, preAggregation, { ...queryingOptions, timezone }
           );
-          description = queryBody?.preAggregations.find(p => p.preAggregationId === preAggregation.id);
+          // The refresh skips an unused pre-aggregation too
+          if (error === 'Unused pre-aggregation') {
+            return;
+          } else if (error) {
+            throw new Error(error);
+          }
+          const description = queryBody.preAggregations.find(p => p.preAggregationId === preAggregation.id);
           if (!description?.refreshGroup) {
             return;
           }
@@ -866,14 +872,14 @@ export class RefreshScheduler {
           }]);
         } catch (e) {
           logError(e, preAggregation.preAggregation.refreshGroup);
-          if (description?.refreshGroup) {
-            failedSnapshots.add(preAggregations.refreshGroupSnapshotKey(description));
-          }
+          failedGroups.add(groupKey(preAggregation.preAggregation.refreshGroup, timezone));
         }
       }))));
 
       await Promise.all(Object.entries(membersBySnapshot)
-        .filter(([key]) => !failedSnapshots.has(key))
+        .filter(([, [{ preAggregation }]]) => (
+          !failedGroups.has(groupKey(preAggregation.refreshGroup.id, preAggregation.timezone))
+        ))
         .map(async ([, members]) => {
           try {
             await preAggregations.updateRefreshGroupSnapshot(members, context.requestId);
