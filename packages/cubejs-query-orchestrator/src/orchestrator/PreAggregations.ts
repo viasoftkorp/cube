@@ -535,6 +535,8 @@ export class PreAggregations {
   public async updateRefreshGroupSnapshot(
     members: RefreshGroupMember[],
     requestId: string,
+    // Bounds the partitions checked at once
+    limit: <T>(check: () => Promise<T>) => Promise<T> = check => check(),
   ): Promise<RefreshGroupSnapshot | null> {
     const [{ preAggregation: first }] = members;
     const key = this.refreshGroupSnapshotKey(first);
@@ -543,7 +545,7 @@ export class PreAggregations {
     const loadCacheByDataSource: Record<string, PreAggregationLoadCache> = {};
     const resolved = await Promise.all(members.map(async ({ preAggregation, partitions }) => ({
       preAggregation,
-      partitions: await Promise.all(partitions.map(async chain => {
+      partitions: await Promise.all(partitions.map(chain => limit(async () => {
         const { preAggregationsTablesToTempTables } = await this.loadAllPreAggregationsIfNeeded({
           preAggregations: chain,
           preAggregationsLoadCacheByDataSource: loadCacheByDataSource,
@@ -573,7 +575,7 @@ export class PreAggregations {
           groupKeyValues,
           built: builtGroupKeyValues ? { groupKeyValues: builtGroupKeyValues, partition: partition(result.latestBuilt) } : null,
         };
-      })),
+      }))),
     })));
 
     const existing = await this.getRefreshGroupSnapshot(key);

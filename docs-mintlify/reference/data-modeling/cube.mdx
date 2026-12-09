@@ -664,8 +664,12 @@ The group's `refresh_key` runs in the data source of each of its
 pre-aggregations, so they all have to be in the data source of the cube that
 defines the group.
 
-A partition the group's tables don't include returns no data instead of an
-error.
+A query over a partition that isn't among the group's recorded tables returns
+no rows instead of an error. This happens to a partition added since the
+group's tables were last recorded, such as a new day or month, until a refresh
+worker run builds it for the group's recorded `refresh_key` value. Once the
+group's `refresh_key` has changed, that is only after the whole group is
+refreshed for the new value.
 
 <CodeGroup>
 

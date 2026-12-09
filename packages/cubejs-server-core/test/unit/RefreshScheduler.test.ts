@@ -1029,6 +1029,35 @@ describe('Refresh Scheduler', () => {
     await mockDriver.delay(2000);
     await refresh();
     expect((await snapshotTables())['stb_pre_aggregations.orders_daily']).toHaveLength(3);
+
+    // The snapshot step checks no more partitions at once than the pass's concurrency
+    const loadAll = preAggregations.loadAllPreAggregationsIfNeeded.bind(preAggregations);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let dryRuns = 0;
+    const countDryRuns = jest.spyOn(preAggregations, 'loadAllPreAggregationsIfNeeded').mockImplementation(async options => {
+      if (!options.dryRun) {
+        return loadAll(options);
+      }
+      dryRuns++;
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+
+      try {
+        await mockDriver.delay(5);
+        return await loadAll(options);
+      } finally {
+        inFlight--;
+      }
+    });
+
+    try {
+      await refresh();
+    } finally {
+      countDryRuns.mockRestore();
+    }
+    expect(dryRuns).toBe(4);
+    expect(maxInFlight).toBe(1);
   });
 
   test('Manual build', async () => {

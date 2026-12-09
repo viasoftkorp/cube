@@ -871,7 +871,10 @@ export class RefreshScheduler {
       const failedGroups = new Set<string>();
       const groupKey = (refreshGroup: string, timezone: string) => JSON.stringify([refreshGroup, timezone]);
 
-      await Promise.all(queryingOptions.timezones.map(timezone => Promise.all(grouped.map(async preAggregation => {
+      // As many checks at once as the pass runs builds
+      const limit = pLimit(queryingOptions.concurrency);
+
+      await Promise.all(queryingOptions.timezones.map(timezone => Promise.all(grouped.map(preAggregation => limit(async () => {
         try {
           // The pass's own partitions, when it got to this pre-aggregation
           const refreshQueries = await this.cachedRefreshQueries(
@@ -897,7 +900,7 @@ export class RefreshScheduler {
           logError(e, preAggregation.preAggregation.refreshGroup);
           failedGroups.add(groupKey(preAggregation.preAggregation.refreshGroup, timezone));
         }
-      }))));
+      })))));
 
       await Promise.all(Object.entries(membersBySnapshot)
         .filter(([, [{ preAggregation }]]) => (
@@ -905,7 +908,7 @@ export class RefreshScheduler {
         ))
         .map(async ([, members]) => {
           try {
-            await preAggregations.updateRefreshGroupSnapshot(members, context.requestId);
+            await preAggregations.updateRefreshGroupSnapshot(members, context.requestId, limit);
           } catch (e) {
             logError(e, members[0].preAggregation.refreshGroup.id);
           }
