@@ -1441,7 +1441,8 @@ same value of the group's `refresh_key`. Reference a group of the same cube by
 its name, or a group of another cube as `cube_name.group_name`.
 
 Only `rollup` and `original_sql` pre-aggregations with
-[`scheduled_refresh`][self-scheduled-refresh] can join a refresh group. For a
+[`scheduled_refresh`][self-scheduled-refresh] can join a refresh group.
+Streaming pre-aggregations, such as those on a ksqlDB data source, can't. For a
 `rollup_join`, put the rollups it references into the group. Queries served
 through a `rollup_lambda` don't read from refresh groups, even when the rollups
 it references belong to one.
