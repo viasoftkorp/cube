@@ -1250,6 +1250,32 @@ export class CubeEvaluator extends CubeSymbols {
         cube.preAggregations[preAggregationName] = { ...preAggregation, refreshGroup: path };
       }
     }
+
+    // A lambda unions its rollups with live data, so it reads their newest tables
+    const lambdas = (Object.entries(cube.preAggregations || {}) as [string, any][])
+      .filter(([, preAggregation]) => preAggregation.type === 'rollupLambda' && preAggregation.rollupReferences);
+
+    for (const [lambdaName, lambda] of lambdas) {
+      let rollups: string[];
+      try {
+        rollups = ([] as string[]).concat(this.evaluateReferences(cube.name, lambda.rollupReferences, { originalSorting: true }));
+      } catch (e) {
+        // Reported where the lambda is resolved
+        continue;
+      }
+
+      const grouped = rollups.filter(path => {
+        const separator = path.lastIndexOf('.');
+        return this.evaluatedCubes[path.substring(0, separator)]?.preAggregations?.[path.substring(separator + 1)]?.refreshGroup;
+      });
+      if (grouped.length) {
+        errorReporter.warning({
+          message: `Rollup lambda '${cube.name}.${lambdaName}' reads the newest tables of ${grouped.join(', ')}, ` +
+            'not the tables of their refresh group: queries it serves may mix values of the group\'s refresh key',
+          loc: null,
+        });
+      }
+    }
   }
 
   public refreshGroupByPath(path: string): (RefreshGroupDefinition & { cube: string, id: string }) | undefined {

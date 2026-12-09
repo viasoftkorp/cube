@@ -1,5 +1,6 @@
 import { PostgresQuery } from '../../src/adapter/PostgresQuery';
 import { prepareCompiler, prepareYamlCompiler } from './PrepareCompiler';
+import { ErrorReporter } from '../../src/compiler/ErrorReporter';
 
 const ordersYaml = (preAggregationRefreshGroup: string) => `
 cubes:
@@ -141,6 +142,27 @@ describe('Refresh groups', () => {
     const error = compiler.compile();
     await expect(error).rejects.toThrow(/\(preAggregations\.lambda\.refreshGroup = etl\) is not allowed/);
     await expect(error).rejects.not.toThrow(/put the rollups it references in the group/);
+  });
+
+  it('warns that a rollup_lambda reads the newest tables of grouped rollups', async () => {
+    const warning = jest.spyOn(ErrorReporter.prototype, 'warning');
+
+    try {
+      const { compiler } = prepareYamlCompiler(`${ordersYaml('etl')}
+        partition_granularity: month
+      - name: lambda
+        type: rollup_lambda
+        rollups:
+          - daily
+`);
+      await compiler.compile();
+
+      expect(warning).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringMatching(/^Rollup lambda 'orders.lambda' reads the newest tables of orders.daily, not the tables of their refresh group/),
+      }));
+    } finally {
+      warning.mockRestore();
+    }
   });
 
   it('rejects a group defined twice', async () => {
