@@ -1082,10 +1082,11 @@ export class PreAggregations {
           },
         );
 
-        // Builds, and pre-aggregations a later one is built from, never read snapshot tables
-        const readsForBuild = queryBody.scheduledRefresh || queryBody.isJob || queryBody.forceBuildPreAggregations ||
+        // Builds, and pre-aggregations a later one is built from, never read snapshot tables.
+        // A function, so that only grouped pre-aggregations scan the later ones' SQL.
+        const readsForBuild = () => queryBody.scheduledRefresh || queryBody.isJob || queryBody.forceBuildPreAggregations ||
           this.isBuildDependency(preAggregations, i);
-        const servedFromRefreshGroup = p.refreshGroup && !p.expandedPartition && !p.rollupLambdaId && !readsForBuild;
+        const servedFromRefreshGroup = p.refreshGroup && !p.expandedPartition && !p.rollupLambdaId && !readsForBuild();
 
         const preAggregationPromise = async () => {
           const loadResult = (
