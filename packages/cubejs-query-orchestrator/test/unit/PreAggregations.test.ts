@@ -2332,6 +2332,34 @@ describe('PreAggregations', () => {
       }
     });
 
+    test('checks only the table each partition chain builds, not the tables it is built from', async () => {
+      const source = description({ tableName: 'stb_pre_aggregations.orders_source', partitionGranularity: undefined, type: 'originalSql' });
+      const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [['SELECT 1', []]] } });
+      const loadAll = jest.spyOn(preAggregations, 'loadAllPreAggregationsIfNeeded').mockImplementation(async ({ preAggregations: list }) => ({
+        preAggregationsTablesToTempTables: list.map(p => [p.tableName, {
+          targetTableName: `${p.tableName}_c_s_1`,
+          refreshKeyValues: [[{ refresh_key: 2 }]],
+          lastUpdatedAt: 1,
+          buildRangeEnd: '2024-01-28T23:59:59.999',
+          versionStatus: 'done',
+        }]),
+        values: null,
+      }));
+
+      try {
+        const snapshot = await preAggregations.updateRefreshGroupSnapshot(
+          [{ preAggregation: daily, partitions: [[source, daily]] }],
+          'check',
+        );
+        expect(loadAll).toHaveBeenCalledTimes(1);
+        expect(loadAll.mock.calls[0][0].preAggregations).toEqual([daily]);
+        expect(snapshot?.preAggregations['stb_pre_aggregations.orders_daily'].partitions.map(p => p.targetTableName))
+          .toEqual(['stb_pre_aggregations.orders_daily_c_s_1']);
+      } finally {
+        loadAll.mockRestore();
+      }
+    });
+
     test('tells a pre-aggregation a later one is built from', () => {
       const withLoadSql = (tableName: string, sql = '') => partialMock<PreAggregationDescription>({ tableName, loadSql: [sql, []] });
       const list = [

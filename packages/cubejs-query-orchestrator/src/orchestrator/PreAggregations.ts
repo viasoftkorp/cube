@@ -546,15 +546,16 @@ export class PreAggregations {
     const resolved = await Promise.all(members.map(async ({ preAggregation, partitions }) => ({
       preAggregation,
       partitions: await Promise.all(partitions.map(chain => limit(async () => {
+        const target = chain[chain.length - 1];
+        // A table's version comes from its own SQL and refresh keys, not the tables it's built from
         const { preAggregationsTablesToTempTables } = await this.loadAllPreAggregationsIfNeeded({
-          preAggregations: chain,
+          preAggregations: [target],
           preAggregationsLoadCacheByDataSource: loadCacheByDataSource,
           requestId,
           isJob: true,
           dryRun: true,
         });
-        const target = chain[chain.length - 1];
-        const [, result] = preAggregationsTablesToTempTables[preAggregationsTablesToTempTables.length - 1];
+        const [[, result]] = preAggregationsTablesToTempTables;
         // The group's refresh keys come last
         const groupKeyValues = result.refreshKeyValues.slice(result.refreshKeyValues.length - groupKeyCount);
         const partition = (built: Pick<LoadPreAggregationResult, 'targetTableName' | 'lastUpdatedAt' | 'buildRangeEnd'>) => (<RefreshGroupSnapshotPartition>{

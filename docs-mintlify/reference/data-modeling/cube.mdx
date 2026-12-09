@@ -635,7 +635,8 @@ read at a consistent state: when the group's `refresh_key` changes, a query
 never mixes tables refreshed for the key's previous and new values. A
 pre-aggregation joins a group with its
 [`refresh_group`](/reference/data-modeling/pre-aggregations#refresh_group)
-parameter; pre-aggregations of any cube in the same data source can join it.
+parameter; pre-aggregations of any cube in the same data source can join it,
+since the group's `refresh_key` runs in each pre-aggregation's data source.
 
 Each group has a `name` and a `refresh_key`, written as the cube's
 [`refresh_key`](#refresh_key) with `sql` or `every`. A pre-aggregation of the
@@ -661,10 +662,6 @@ once the group's record expires: it lasts for
 [`CUBEJS_TOUCH_PRE_AGG_TIMEOUT`](/reference/configuration/environment-variables#cubejs_touch_pre_agg_timeout)
 after the last refresh worker run that checked the whole group without an
 error.
-
-The group's `refresh_key` runs in the data source of each of its
-pre-aggregations, so they all have to be in the data source of the cube that
-defines the group.
 
 A query over a partition that isn't among the group's recorded tables returns
 no rows instead of an error. This happens to a partition added since the
