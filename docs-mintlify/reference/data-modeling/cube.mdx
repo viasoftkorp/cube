@@ -684,11 +684,9 @@ the new value.
 
 Cube records one set of tables per group, time zone,
 [`pre_aggregations_schema`](/reference/configuration/config#pre_aggregations_schema)
-and pre-aggregation orchestrator id: the one
+and pre-aggregation orchestrator id (see
 [`context_to_pre_aggregation_orchestrator_id`](/reference/configuration/config#context_to_pre_aggregation_orchestrator_id)
-returns, or
-[`context_to_orchestrator_id`](/reference/configuration/config#context_to_orchestrator_id)
-when it isn't set. When the pre-aggregations of a group are built from
+for where it comes from). When the pre-aggregations of a group are built from
 different SQL for different tenants, give each tenant its own
 `pre_aggregations_schema` or pre-aggregation orchestrator id: tenants that
 share both keep replacing each other's record, so their queries can mix tables
