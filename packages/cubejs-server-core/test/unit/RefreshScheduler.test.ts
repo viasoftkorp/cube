@@ -1058,6 +1058,21 @@ describe('Refresh Scheduler', () => {
     }
     expect(dryRuns).toBe(4);
     expect(maxInFlight).toBe(1);
+
+    // The group's key changes again before the group is rebuilt for it: the snapshot still moves
+    // to the value every table was built for
+    mockDriver.refreshKeyValues.group_version = 5;
+    await refreshWithoutSnapshot();
+    mockDriver.refreshKeyValues.group_version = 6;
+    mockDriver.failQueryPattern = /orders_daily|returns/;
+    mockDriver.shouldFailQuery = true;
+
+    try {
+      await refresh();
+    } finally {
+      mockDriver.shouldFailQuery = false;
+    }
+    expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 5 }]]);
   });
 
   test('Manual build', async () => {

@@ -2312,6 +2312,26 @@ describe('PreAggregations', () => {
       }
     });
 
+    test('loads a rollup a query reaches through a rollup_lambda as usual', async () => {
+      // The lambda unions the rollup with live source data, so it can't be served at the group's state
+      const loadFromSnapshot = jest.spyOn(preAggregations, 'loadFromRefreshGroupSnapshot');
+      const load = jest.spyOn(PreAggregationPartitionRangeLoader.prototype, 'loadPreAggregations').mockResolvedValue({
+        targetTableName: 'loaded', refreshKeyValues: [], lastUpdatedAt: 1, buildRangeEnd: '',
+      });
+
+      try {
+        const { preAggregationsTablesToTempTables } = await preAggregations.loadAllPreAggregationsIfNeeded({
+          preAggregations: [description({ rollupLambdaId: 'orders.lambda' })],
+          requestId: 'lambda',
+        });
+        expect(loadFromSnapshot).not.toHaveBeenCalled();
+        expect(preAggregationsTablesToTempTables[0][1].targetTableName).toEqual('loaded');
+      } finally {
+        loadFromSnapshot.mockRestore();
+        load.mockRestore();
+      }
+    });
+
     test('tells a pre-aggregation a later one is built from', () => {
       const withLoadSql = (tableName: string, sql = '') => partialMock<PreAggregationDescription>({ tableName, loadSql: [sql, []] });
       const list = [

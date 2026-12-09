@@ -580,10 +580,10 @@ export class PreAggregations {
 
     const existing = await this.getRefreshGroupSnapshot(key);
     const all = resolved.flatMap(member => member.partitions);
-    const complete = all.length > 0 && all.every(p => (
-      R.equals(p.groupKeyValues, all[0].groupKeyValues) && R.equals(p.built?.groupKeyValues, p.groupKeyValues)
-    ));
-    const refreshKeyValues = complete ? all[0].groupKeyValues : existing?.refreshKeyValues;
+    // Every partition's newest table built for the same value, even one the group's refresh keys
+    // have moved on from: a group rebuilt slower than its key changes still moves forward
+    const complete = all.length > 0 && all.every(p => p.built && R.equals(p.built.groupKeyValues, all[0].built?.groupKeyValues));
+    const refreshKeyValues = complete ? all[0].built!.groupKeyValues : existing?.refreshKeyValues;
 
     let snapshot: RefreshGroupSnapshot | null = existing;
     if (refreshKeyValues) {
