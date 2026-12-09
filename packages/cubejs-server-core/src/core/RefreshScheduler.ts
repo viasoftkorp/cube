@@ -858,7 +858,8 @@ export class RefreshScheduler {
   }
 
   /**
-   * Records the tables each refresh group serves, once a pass has been through every partition.
+   * Records the tables each refresh group serves: after each pass that reaches its end, and at most
+   * once per `refreshGroupSnapshotInterval` after a pass that stops early.
    * A group that fails is logged and left as it is: it neither stops the others nor fails the pass.
    */
   protected async updateRefreshGroupSnapshots(
