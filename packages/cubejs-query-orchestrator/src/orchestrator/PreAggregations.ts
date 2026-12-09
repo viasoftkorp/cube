@@ -268,8 +268,11 @@ export type RefreshGroupSnapshot = {
  */
 export type RefreshGroupMember = {
   preAggregation: PreAggregationDescription;
-  /** One list per partition: the pre-aggregations it depends on, then the partition */
-  partitions: PreAggregationDescription[][];
+  /**
+   * Its partitions, without the pre-aggregations they are built from: a table's version comes
+   * from its own SQL and refresh keys, not from the tables it's built from
+   */
+  partitions: PreAggregationDescription[];
 };
 
 export type PreAggregationDescription = {
@@ -575,9 +578,7 @@ export class PreAggregations {
     const loadCacheByDataSource: Record<string, PreAggregationLoadCache> = {};
     const resolved = await Promise.all(members.map(async ({ preAggregation, partitions }) => ({
       preAggregation,
-      partitions: await Promise.all(partitions.map(chain => limit(async () => {
-        const target = chain[chain.length - 1];
-        // A table's version comes from its own SQL and refresh keys, not the tables it's built from
+      partitions: await Promise.all(partitions.map(target => limit(async () => {
         const { preAggregationsTablesToTempTables } = await this.loadAllPreAggregationsIfNeeded({
           preAggregations: [target],
           preAggregationsLoadCacheByDataSource: loadCacheByDataSource,

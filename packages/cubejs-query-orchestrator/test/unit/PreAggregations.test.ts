@@ -2332,8 +2332,7 @@ describe('PreAggregations', () => {
       }
     });
 
-    test('checks only the table each partition chain builds, not the tables it is built from', async () => {
-      const source = description({ tableName: 'stb_pre_aggregations.orders_source', partitionGranularity: undefined, type: 'originalSql' });
+    test('keeps the group key record of each table it serves', async () => {
       const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [['SELECT 1', []]] } });
       const loadAll = jest.spyOn(preAggregations, 'loadAllPreAggregationsIfNeeded').mockImplementation(async ({ preAggregations: list }) => ({
         preAggregationsTablesToTempTables: list.map(p => [p.tableName, {
@@ -2348,7 +2347,7 @@ describe('PreAggregations', () => {
 
       try {
         const snapshot = await preAggregations.updateRefreshGroupSnapshot(
-          [{ preAggregation: daily, partitions: [[source, daily]] }],
+          [{ preAggregation: daily, partitions: [daily] }],
           'check',
         );
         expect(loadAll).toHaveBeenCalledTimes(1);
@@ -2384,7 +2383,7 @@ describe('PreAggregations', () => {
       });
 
       try {
-        expect(await preAggregations.updateRefreshGroupSnapshot([{ preAggregation: daily, partitions: [[daily]] }], 'stale'))
+        expect(await preAggregations.updateRefreshGroupSnapshot([{ preAggregation: daily, partitions: [daily] }], 'stale'))
           .toEqual(newer);
         expect(await preAggregations.getRefreshGroupSnapshot(key)).toEqual(newer);
       } finally {

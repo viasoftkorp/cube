@@ -914,7 +914,7 @@ export class RefreshScheduler {
           const key = preAggregations.refreshGroupSnapshotKey(description);
           membersBySnapshot[key] = (membersBySnapshot[key] || []).concat([{
             preAggregation: description,
-            partitions: RefreshScheduler.partitionChains(refreshQueries),
+            partitions: refreshQueries.groupedPartitions[refreshQueries.groupedPartitions.length - 1] || [],
           }]);
         } catch (e) {
           logError(e, preAggregation.preAggregation.refreshGroup);
