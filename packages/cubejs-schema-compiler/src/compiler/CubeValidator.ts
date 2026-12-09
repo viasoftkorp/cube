@@ -576,7 +576,7 @@ const BasePreAggregationWithoutPartitionGranularity = {
   useOriginalSqlPreAggregations: Joi.boolean().strict().description("Whether this rollup is built from the cube's original_sql pre-aggregation instead of re-running the cube's SQL"),
   external: Joi.boolean().strict().description('Whether to store the pre-aggregation in Cube Store instead of the source database; defaults to true for rollup and rollup_join unless CUBEJS_EXTERNAL_DEFAULT is false, and to false for original_sql'),
   scheduledRefresh: Joi.boolean().strict().description('Whether to refresh this pre-aggregation on schedule'),
-  refreshGroup: Joi.string().description("Refresh group the pre-aggregation is served with, as cube.group, or the group's name alone for a group of this cube: queries read the tables every pre-aggregation of the group had at the end of the same completed refresh"),
+  refreshGroup: Joi.string().description("Refresh group the pre-aggregation is served with, as cube.group, or the group's name alone for a group of this cube (a cube inherits the groups of the cube it extends): queries read the tables every pre-aggregation of the group had at the end of the same completed refresh"),
   indexes: Joi.object().pattern(identifierRegex, Joi.alternatives().try(
     Joi.object().keys({
       sql: Joi.func().required().description('SQL expression for the index')

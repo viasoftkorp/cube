@@ -44,6 +44,34 @@ describe('Refresh groups', () => {
     expect(description.invalidateKeyQueries[description.invalidateKeyQueries.length - 1]).toEqual(groupKeyQuery);
   });
 
+  it.each([
+    ['inherits', '', 'SELECT MAX(loaded_at) FROM etl_runs'],
+    ['overrides', `
+      - name: etl
+        refresh_key:
+          sql: SELECT MAX(loaded_at) FROM eu_etl_runs`, 'SELECT MAX(loaded_at) FROM eu_etl_runs'],
+  ])('puts an inherited pre-aggregation in a group of the cube that %s the group', async (_, etlGroup, groupKeySql) => {
+    const compilers = prepareYamlCompiler(`${ordersYaml('etl')}
+  - name: orders_eu
+    extends: orders
+    refresh_groups:
+      - name: eu_etl
+        refresh_key:
+          every: 1 hour${etlGroup}
+`);
+    await compilers.compiler.compile();
+
+    const query = compilers.createQuery(PostgresQuery, {
+      measures: ['orders_eu.count'],
+      timeDimensions: [{ dimension: 'orders_eu.created_at', granularity: 'day' }],
+      timezone: 'UTC',
+    });
+    const [description] = query.preAggregations!.preAggregationsDescription();
+
+    expect(description.refreshGroup.id).toEqual('orders_eu.etl');
+    expect(description.refreshGroup.invalidateKeyQueries[0][0]).toEqual(groupKeySql);
+  });
+
   it('rejects a streaming pre-aggregation', async () => {
     // As KsqlQuery does: its partitions are real time
     class StreamingQuery extends PostgresQuery {

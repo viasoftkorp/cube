@@ -279,6 +279,8 @@ export interface CubeDefinition {
   pre_aggregations?: Record<string, PreAggregationDefinitionRollup | PreAggregationDefinitionOriginalSql>;
   joins?: JoinDefinition[];
   refreshGroups?: RefreshGroupDefinition[];
+  // eslint-disable-next-line camelcase
+  refresh_groups?: RefreshGroupDefinition[];
   accessPolicy?: AccessPolicyDefinition[];
   // eslint-disable-next-line camelcase
   access_policy?: any[];
@@ -514,6 +516,7 @@ export class CubeSymbols implements TranspilerSymbolResolver, CompilerInterface 
     let accessPolicy: CubeDefinition['accessPolicy'];
     let folders: CubeDefinition['folders'];
     let cubes: CubeDefinition['cubes'];
+    let refreshGroups: CubeDefinition['refreshGroups'];
 
     const cubeObject: CubeDefinitionExtended = Object.assign({
       allDefinitions(type: 'measures' | 'dimensions' | 'segments' | 'hierarchies') {
@@ -682,6 +685,28 @@ export class CubeSymbols implements TranspilerSymbolResolver, CompilerInterface 
         configurable: true,
         get(this: CubeDefinitionExtended) {
           return this.rawCubes();
+        },
+        set(_v) {
+          // Dont allow to modify
+        },
+      });
+    }
+
+    if (!cubeDefinition.isView && (cubeDefinition.extends || cubeDefinition.refreshGroups || cubeDefinition.refresh_groups)) {
+      // A cube inherits the refresh groups of the cube it extends and overrides them by name
+      Object.defineProperty(cubeObject, 'refreshGroups', {
+        enumerable: true,
+        configurable: true,
+        get(this: CubeDefinitionExtended) {
+          if (!refreshGroups) {
+            // Unfortunately, cube is not camelized yet at this point :(
+            const localRefreshGroups = cubeDefinition.refreshGroups || cubeDefinition.refresh_groups || [];
+            const parentRefreshGroups: RefreshGroupDefinition[] = (cubeDefinition.extends && Object.getPrototypeOf(this).refreshGroups) || [];
+            const localNames = new Set(localRefreshGroups.map(group => group.name));
+
+            refreshGroups = [...parentRefreshGroups.filter(group => !localNames.has(group.name)), ...localRefreshGroups];
+          }
+          return refreshGroups.length ? refreshGroups : undefined;
         },
         set(_v) {
           // Dont allow to modify
