@@ -1,3 +1,4 @@
+import { LRUCache } from 'lru-cache';
 import R from 'ramda';
 import pLimit from 'p-limit';
 import { v4 as uuidv4 } from 'uuid';
@@ -166,6 +167,15 @@ function getPreAggJobToken(job: PreAggJob) {
 }
 
 export class RefreshScheduler {
+  /**
+   * How often a pass that doesn't reach its end, such as one that stops to wait for a build,
+   * updates the refresh group snapshots. A pass that reaches its end always does.
+   */
+  protected readonly refreshGroupSnapshotInterval: number = 60 * 1000;
+
+  // When each context and set of time zones last updated its snapshots
+  protected readonly refreshGroupSnapshotUpdatedAt = new LRUCache<string, number>({ max: 10000 });
+
   public constructor(
     protected readonly serverCore: CubejsServerCore,
   ) {
@@ -745,14 +755,24 @@ export class RefreshScheduler {
     await (await this.serverCore.getOrchestratorApi(context)).markRefreshActive();
 
     const queriesCache: RefreshQueriesCache = {};
+    let endReached = false;
 
     try {
       await this.refreshPreAggregationsWithWorkers(context, compilerApi, queryingOptions, queriesCache);
+      endReached = true;
     } finally {
-      // Also after a pass that stops to wait for a build: the snapshots don't depend on how far it got.
-      // Workers split the partitions but each one checks every partition of a group, so one does it.
+      // Workers split the partitions but each one checks every partition of a group, so one does it
       if (queryingOptions.workerIndices.includes(0)) {
-        await this.updateRefreshGroupSnapshots(context, compilerApi, queryingOptions, queriesCache);
+        // Also, less often, after a pass that stops to wait for a build: the snapshots don't depend on
+        // how far it got, and a long build elsewhere would hold them back. Checking every partition of
+        // every group after each such pass would delay resuming the build.
+        const key = JSON.stringify([context.securityContext, queryingOptions.timezones]);
+        const updatedAt = this.refreshGroupSnapshotUpdatedAt.get(key);
+        const now = Date.now();
+        if (endReached || updatedAt === undefined || now - updatedAt >= this.refreshGroupSnapshotInterval) {
+          this.refreshGroupSnapshotUpdatedAt.set(key, now);
+          await this.updateRefreshGroupSnapshots(context, compilerApi, queryingOptions, queriesCache);
+        }
       }
     }
   }

@@ -1,3 +1,4 @@
+import { LRUCache } from 'lru-cache';
 import R from 'ramda';
 import { BaseDriver, QueryWithParams } from '@cubejs-backend/query-orchestrator';
 import { pausePromise, SchemaFileRepository, createPromiseLock, testLogger } from '@cubejs-backend/shared';
@@ -605,6 +606,10 @@ const assertSecurityContext = (securityContext: unknown, skipAssertSecurityConte
   }
 };
 
+class TestRefreshScheduler extends RefreshScheduler {
+  public declare readonly refreshGroupSnapshotUpdatedAt: LRUCache<string, number>;
+}
+
 const setupScheduler = ({ repository, useOriginalSqlPreAggregations, skipAssertSecurityContext, refreshKeyRenewalThreshold }: {
   repository: SchemaFileRepository,
   useOriginalSqlPreAggregations?: boolean,
@@ -665,7 +670,7 @@ const setupScheduler = ({ repository, useOriginalSqlPreAggregations, skipAssertS
 
   jest.spyOn(serverCore, 'getCompilerApi').mockImplementation(async () => compilerApi);
 
-  const refreshScheduler = new RefreshScheduler(serverCore);
+  const refreshScheduler = new TestRefreshScheduler(serverCore);
   return { refreshScheduler, compilerApi, mockDriver, serverCore };
 };
 
@@ -967,6 +972,8 @@ describe('Refresh Scheduler', () => {
 
     try {
       await mockDriver.delay(1100);
+      // As if the last update was over a minute ago
+      refreshScheduler.refreshGroupSnapshotUpdatedAt.clear();
       await refreshScheduler.runScheduledRefresh({ ...ctx, requestId: 'refresh-group-member-failure' }, {
         concurrency: 1, workerIndices: [0], timezones: ['UTC'],
       }).catch((): undefined => undefined);
@@ -979,18 +986,24 @@ describe('Refresh Scheduler', () => {
     expect(await snapshotTables()).toEqual(third);
     expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 2 }]]);
 
-    // A pass that stops to wait for a build still updates the snapshots
+    // A pass that stops to wait for a build still updates the snapshots, at most once a minute
     const executeQuery = orchestratorApi.executeQuery.bind(orchestratorApi);
     const continueWait = jest.spyOn(orchestratorApi, 'executeQuery').mockImplementation(query => (
       query.preAggregations?.length ? Promise.reject({ error: 'Continue wait' }) : executeQuery(query)
     ));
     const snapshotUpdate = jest.spyOn(preAggregations, 'updateRefreshGroupSnapshot');
+    const waitingPass = (requestId: string) => refreshScheduler.runScheduledRefresh({ ...ctx, requestId }, {
+      concurrency: 1, workerIndices: [0], timezones: ['UTC'],
+    }).catch((): undefined => undefined);
 
     try {
-      await refreshScheduler.runScheduledRefresh({ ...ctx, requestId: 'refresh-group-continue-wait' }, {
-        concurrency: 1, workerIndices: [0], timezones: ['UTC'],
-      }).catch((): undefined => undefined);
+      // The failed pass above has just updated them
+      await waitingPass('refresh-group-continue-wait-1');
       expect(continueWait).toHaveBeenCalled();
+      expect(snapshotUpdate).not.toHaveBeenCalled();
+
+      refreshScheduler.refreshGroupSnapshotUpdatedAt.clear();
+      await waitingPass('refresh-group-continue-wait-2');
       expect(snapshotUpdate).toHaveBeenCalled();
     } finally {
       continueWait.mockRestore();

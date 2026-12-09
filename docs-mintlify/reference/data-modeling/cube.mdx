@@ -650,7 +650,8 @@ run of the refresh worker, Cube records which tables the group serves in the
   all of these tables at once.
 - While the group's `refresh_key` keeps its value, a table rebuilt by its own
   refresh key is served from the end of the first refresh worker run that
-  finds its build finished.
+  finds its build finished. A run that stops to wait for another build
+  records the group's tables at most once a minute.
 - Once the group's `refresh_key` changes, queries keep reading the tables
   recorded for its previous value until the whole group is refreshed.
 
