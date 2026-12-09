@@ -5503,16 +5503,11 @@ export class BaseQuery {
       () => {
         if (preAggregation.refreshKey) {
           if (preAggregation.refreshKey.sql) {
-            return [
-              (queryForSqlEvaluation.paramAllocator.buildSqlAndParams(
-                queryForSqlEvaluation.evaluateSql(cube, preAggregation.refreshKey.sql)
-              ) as any[]).concat({
-                external: false,
-                renewalThreshold: preAggregation.refreshKey.every
-                  ? this.refreshKeyRenewalThresholdForInterval(preAggregation.refreshKey, false)
-                  : this.defaultRefreshKeyRenewalThreshold(),
-              })
-            ];
+            return [this.sqlRefreshKeyQuery(
+              queryForSqlEvaluation,
+              queryForSqlEvaluation.evaluateSql(cube, preAggregation.refreshKey.sql),
+              preAggregation.refreshKey,
+            )];
           }
 
           // eslint-disable-next-line prefer-const
@@ -5544,18 +5539,14 @@ export class BaseQuery {
               ? {}
               : this.localRefreshKeyOptions(preAggregation.refreshKey, refreshKeyQuery);
 
-            return [
-              (refreshKeyQuery.paramAllocator.buildSqlAndParams(this.refreshKeySelect(refreshKey)) as any[]).concat({
-                external: refreshKeyExternal,
-                renewalThreshold,
-                incremental: preAggregation.refreshKey.incremental,
-                updateWindowSeconds: preAggregation.refreshKey.updateWindow &&
-                  this.parseSecondDuration(preAggregation.refreshKey.updateWindow),
-                renewalThresholdOutsideUpdateWindow: preAggregation.refreshKey.incremental &&
-                  24 * 60 * 60,
-                ...localRefreshKeyOptions
-              })
-            ];
+            return [this.everyRefreshKeyQuery(refreshKeyQuery, refreshKey, refreshKeyExternal, renewalThreshold, {
+              incremental: preAggregation.refreshKey.incremental,
+              updateWindowSeconds: preAggregation.refreshKey.updateWindow &&
+                this.parseSecondDuration(preAggregation.refreshKey.updateWindow),
+              renewalThresholdOutsideUpdateWindow: preAggregation.refreshKey.incremental &&
+                24 * 60 * 60,
+              ...localRefreshKeyOptions
+            })];
           }
         }
 
@@ -5622,29 +5613,53 @@ export class BaseQuery {
         const { refreshKey } = group;
 
         if ('sql' in refreshKey && refreshKey.sql) {
-          return [
-            (query.paramAllocator.buildSqlAndParams(
-              query.evaluateSymbolSqlWithContext(() => query.evaluateSql(group.cube, refreshKey.sql), { preAggregationQuery: true })
-            ) as any[]).concat({
-              external: false,
-              renewalThreshold: refreshKey.every
-                ? query.refreshKeyRenewalThresholdForInterval(refreshKey, false)
-                : query.defaultRefreshKeyRenewalThreshold(),
-            })
-          ];
+          return [query.sqlRefreshKeyQuery(
+            query,
+            query.evaluateSymbolSqlWithContext(() => query.evaluateSql(group.cube, refreshKey.sql), { preAggregationQuery: true }),
+            refreshKey,
+          )];
         }
 
         const [sql, external, refreshKeyQuery] = query.everyRefreshKeySql(refreshKey);
-        return [
-          (refreshKeyQuery.paramAllocator.buildSqlAndParams(query.refreshKeySelect(sql)) as any[]).concat({
-            external,
-            renewalThreshold: query.refreshKeyRenewalThresholdForInterval(refreshKey),
-            ...query.localRefreshKeyOptions(refreshKey, refreshKeyQuery),
-          })
-        ];
+        return [query.everyRefreshKeyQuery(
+          refreshKeyQuery,
+          sql,
+          external,
+          query.refreshKeyRenewalThresholdForInterval(refreshKey),
+          query.localRefreshKeyOptions(refreshKey, refreshKeyQuery),
+        )];
       },
       { cache: this.queryCache }
     );
+  }
+
+  /**
+   * A refresh key's `sql`, evaluated in `query`, with its options. Shared by pre-aggregations and
+   * refresh groups, so the same key renews the same way in both.
+   */
+  // `any`: callers pass a pre-aggregation's or a refresh group's refresh key
+  protected sqlRefreshKeyQuery(query: BaseQuery, sql: string, refreshKey: any): unknown[] {
+    return (query.paramAllocator.buildSqlAndParams(sql) as any[]).concat({
+      external: false,
+      renewalThreshold: refreshKey.every
+        ? this.refreshKeyRenewalThresholdForInterval(refreshKey, false)
+        : this.defaultRefreshKeyRenewalThreshold(),
+    });
+  }
+
+  /** The query of an `every` refresh key, from `everyRefreshKeySql`, with its options. */
+  protected everyRefreshKeyQuery(
+    refreshKeyQuery: BaseQuery,
+    refreshKeySql: string,
+    external: boolean,
+    renewalThreshold: number,
+    options: Record<string, unknown>,
+  ): unknown[] {
+    return (refreshKeyQuery.paramAllocator.buildSqlAndParams(this.refreshKeySelect(refreshKeySql)) as any[]).concat({
+      external,
+      renewalThreshold,
+      ...options,
+    });
   }
 
   // `any`: preAggregationInvalidateKeyQueries() passes a refresh key whose `every` is optional, tested as a string here
