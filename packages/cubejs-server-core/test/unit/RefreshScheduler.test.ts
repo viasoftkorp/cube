@@ -518,7 +518,7 @@ class MockDriver extends BaseDriver {
       promise = promise.then(() => [{ max: '2020-12-31T01:00:00.000' }]);
     }
 
-    if (query.match(/min\(.*timestamp.*orders/)) {
+    if (query.includes('min(') && query.includes('timestamp') && query.includes('orders')) {
       promise = promise.then(() => [{ min: '2020-10-15T00:00:00.000' }]);
     }
 
