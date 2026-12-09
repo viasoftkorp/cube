@@ -667,6 +667,7 @@ error.
 cubes:
   - name: orders
     sql_table: orders
+    # ...
 
     refresh_groups:
       - name: nightly_load
@@ -685,6 +686,7 @@ cubes:
 ```javascript title="JavaScript"
 cube(`orders`, {
   sql_table: `orders`,
+  // ...
 
   refresh_groups: [
     {
