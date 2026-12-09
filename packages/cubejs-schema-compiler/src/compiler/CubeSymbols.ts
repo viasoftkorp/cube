@@ -123,6 +123,8 @@ type BasePreAggregationDefinition = {
   timeDimensionReference?: (...args: any[]) => ToString;
   indexes?: Record<string, any>;
   refreshKey?: CubeRefreshKey;
+  /** `cube.group` of the refresh group the pre-aggregation is served with, resolved by CubeEvaluator */
+  refreshGroup?: string;
   ownedByCube?: boolean;
 };
 
@@ -150,6 +152,15 @@ export type PreAggregationDefinitionRollup = BasePreAggregationDefinition & {
 // PreAggregationDefinition is widely used in the codebase, but it's assumed to be rollup,
 // originalSql is not refreshed and so on.
 export type PreAggregationDefinition = PreAggregationDefinitionRollup;
+
+/**
+ * Pre-aggregations of a refresh group are served from the tables they had at the end of the
+ * same completed refresh, so a query never mixes tables refreshed at different times.
+ */
+export type RefreshGroupDefinition = {
+  name: string;
+  refreshKey: CubeRefreshKeySqlVariant | CubeRefreshKeyEveryVariant;
+};
 
 export type JoinDefinition = {
   name: string,
@@ -267,6 +278,7 @@ export interface CubeDefinition {
   // eslint-disable-next-line camelcase
   pre_aggregations?: Record<string, PreAggregationDefinitionRollup | PreAggregationDefinitionOriginalSql>;
   joins?: JoinDefinition[];
+  refreshGroups?: RefreshGroupDefinition[];
   accessPolicy?: AccessPolicyDefinition[];
   // eslint-disable-next-line camelcase
   access_policy?: any[];

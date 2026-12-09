@@ -16,6 +16,7 @@ import {
   PreAggregationDefinition,
   PreAggregationDefinitionOriginalSql,
   PreAggregationDefinitionRollup,
+  type RefreshGroupDefinition,
   type SqlDefinition,
   type SqlFn,
   type ToString,
@@ -299,6 +300,7 @@ export type EvaluatedCube = {
   includedMembers?: ViewIncludedMember[];
   defaultFilters?: ViewDefaultValueFilter[];
   refreshKey?: CubeRefreshKey;
+  refreshGroups?: RefreshGroupDefinition[];
   joinMap?: string[][];
   rewriteQueries?: boolean;
   sqlAlias?: string;
@@ -387,6 +389,11 @@ export class CubeEvaluator extends CubeSymbols {
         // A thrown message does not name the cube, and a file can define several
         this.reportThrown(e, errorReporter.inContext(`${cube.name} cube`, cube.fileName));
       }
+    }
+
+    // A group can be defined in any cube, so references resolve once every cube is prepared
+    for (const cube of validCubes) {
+      this.prepareRefreshGroupReferences(cube, errorReporter);
     }
 
     if (this.options.internStrings) {
@@ -1196,6 +1203,59 @@ export class CubeEvaluator extends CubeSymbols {
 
       throw e;
     }
+  }
+
+  /**
+   * Checks the cube's refresh groups and rewrites each pre-aggregation's `refreshGroup` into the
+   * `cube.group` path of the group it names.
+   */
+  protected prepareRefreshGroupReferences(cube: any, errorReporter: ErrorReporter) {
+    const groupNames = new Set<string>();
+
+    for (const group of (cube.refreshGroups || []) as RefreshGroupDefinition[]) {
+      if (groupNames.has(group.name)) {
+        errorReporter.error(`Refresh group '${cube.name}.${group.name}' is defined more than once`);
+      }
+      groupNames.add(group.name);
+    }
+
+    const grouped = (Object.entries(cube.preAggregations || {}) as [string, any][])
+      .filter(([, preAggregation]) => preAggregation.refreshGroup);
+
+    for (const [preAggregationName, preAggregation] of grouped) {
+      const path = preAggregation.refreshGroup.includes('.')
+        ? preAggregation.refreshGroup
+        : `${cube.name}.${preAggregation.refreshGroup}`;
+      const preAggregationId = `${cube.name}.${preAggregationName}`;
+
+      if (preAggregation.type !== 'rollup' && preAggregation.type !== 'originalSql') {
+        errorReporter.error(
+          `Pre-aggregation '${preAggregationId}' of type ${preAggregation.type} can't have a refresh_group: ` +
+          'only rollup and original_sql pre-aggregations are built, put the rollups it references in the group instead'
+        );
+      } else if (!preAggregation.scheduledRefresh) {
+        errorReporter.error(
+          `Pre-aggregation '${preAggregationId}' has a refresh_group but no scheduled_refresh: ` +
+          'the refresh worker records which tables a refresh group serves'
+        );
+      } else if (!this.refreshGroupByPath(path)) {
+        errorReporter.error(`Pre-aggregation '${preAggregationId}' references refresh group '${path}', which is not defined`);
+      } else if (preAggregation.refreshGroup !== path) {
+        // An inherited pre-aggregation is shared with the parent cube
+        cube.preAggregations[preAggregationName] = { ...preAggregation, refreshGroup: path };
+      }
+    }
+  }
+
+  /**
+   * The refresh group a `cube.group` path names, or `undefined` when there is none.
+   */
+  public refreshGroupByPath(path: string): (RefreshGroupDefinition & { cube: string, id: string }) | undefined {
+    const separator = path.lastIndexOf('.');
+    const cubeName = path.substring(0, separator);
+    const groupName = path.substring(separator + 1);
+    const group = (this.evaluatedCubes[cubeName]?.refreshGroups || []).find(g => g.name === groupName);
+    return group && { ...group, cube: cubeName, id: `${cubeName}.${groupName}` };
   }
 
   protected prepareMembers(members: any, cube: any, errorReporter: ErrorReporter) {

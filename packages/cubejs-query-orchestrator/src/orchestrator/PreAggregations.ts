@@ -2,7 +2,7 @@ import R from 'ramda';
 import crypto from 'crypto';
 import { getEnv, LoggerFn } from '@cubejs-backend/shared';
 
-import { BaseDriver, CreateTableIndex, InlineTable, TableColumn, } from '@cubejs-backend/base-driver';
+import { BaseDriver, CreateTableIndex, InlineTable, QueuePriority, TableColumn, } from '@cubejs-backend/base-driver';
 import type { QueryKeyHash, TableQueryResult } from '@cubejs-backend/base-driver';
 import { CubeStoreDriver } from '@cubejs-backend/cubestore-driver';
 import { LRUCache } from 'lru-cache';
@@ -225,6 +225,52 @@ export type LambdaQuery = {
   sourceDateRange?: QueryDateRange,
 };
 
+/**
+ * A refresh group, as each pre-aggregation of the group describes it.
+ */
+export type RefreshGroupDescription = {
+  /** `cube.group` */
+  id: string;
+  /** Data source the refresh key queries run in */
+  dataSource: string;
+  invalidateKeyQueries: QueryWithParams[];
+};
+
+export type RefreshGroupSnapshotPartition = {
+  /** The partition's table name, without its version */
+  tableName: string;
+  targetTableName: string;
+  /** Load range of the partition; unset for a pre-aggregation without partitions */
+  buildRange?: QueryDateRange;
+  buildRangeEnd?: string;
+  lastUpdatedAt: number;
+};
+
+/**
+ * The tables a refresh group serves: the ones its pre-aggregations had when a refresh of all of
+ * them last completed. Stored in the cache driver as the tables cache is.
+ */
+export type RefreshGroupSnapshot = {
+  /** Values of the group's refresh key the tables were refreshed for */
+  refreshKeyValues: unknown[];
+  updatedAt: number;
+  /** By the table name of each pre-aggregation, without partition suffix or version */
+  preAggregations: Record<string, {
+    /** Structure version of the pre-aggregation's description, before partitioning */
+    structureVersion: string;
+    partitions: RefreshGroupSnapshotPartition[];
+  }>;
+};
+
+/**
+ * A pre-aggregation of a refresh group, as the refresh scheduler expands it.
+ */
+export type RefreshGroupMember = {
+  preAggregation: PreAggregationDescription;
+  /** One list per partition: the pre-aggregations it depends on, then the partition */
+  partitions: PreAggregationDescription[][];
+};
+
 export type PreAggregationDescription = {
   /** Schema of `tableName`: Cube Store's for an external pre-aggregation */
   preAggregationsSchema: string;
@@ -267,6 +313,7 @@ export type PreAggregationDescription = {
   aggregationsColumns?: string[];
   createTableIndexes?: CreateTableIndex[];
   outputColumnTypes?: TableColumn[] | null;
+  refreshGroup?: RefreshGroupDescription;
 };
 
 export const tablesToVersionEntries = (schema: string, tables: TableCacheEntry[]): VersionEntry[] => R.sortBy(
@@ -419,6 +466,191 @@ export class PreAggregations {
   // Encoded, as Cube Store lists keys by the part before their last `:`
   protected refreshActiveKey(orchestratorId: string) {
     return this.queryCache.getKey('SQL_PRE_AGGREGATIONS_REFRESH_ACTIVE', encodeURIComponent(orchestratorId));
+  }
+
+  /**
+   * Snapshots are kept by group, time zone and schema: a group's tables are built per time zone,
+   * and each security context can have a schema of its own.
+   */
+  public refreshGroupSnapshotKey(
+    preAggregation: Pick<PreAggregationDescription, 'refreshGroup' | 'timezone' | 'preAggregationsSchema' | 'sourcePreAggregationsSchema'>
+  ): string {
+    const { refreshGroup, timezone, preAggregationsSchema, sourcePreAggregationsSchema } = preAggregation;
+    return this.queryCache.getKey(
+      'SQL_PRE_AGGREGATIONS_REFRESH_GROUP',
+      encodeURIComponent(`${refreshGroup.id}_${timezone || 'UTC'}_${sourcePreAggregationsSchema || preAggregationsSchema}`)
+    );
+  }
+
+  public async getRefreshGroupSnapshot(key: string): Promise<RefreshGroupSnapshot | null> {
+    return await this.queryCache.getCacheDriver().get(key) || null;
+  }
+
+  /**
+   * Lives as long as a table that isn't touched: the refresh scheduler writes it again after each
+   * pass, and once it stops, the tables the snapshot names are no longer kept.
+   */
+  protected async setRefreshGroupSnapshot(key: string, snapshot: RefreshGroupSnapshot): Promise<void> {
+    await this.queryCache.getCacheDriver().set(key, snapshot, this.touchTablePersistTime);
+  }
+
+  /**
+   * Tables of every refresh group snapshot. Dropping orphaned tables keeps them, as queries read
+   * them for as long as the snapshot lasts, even after newer versions are built.
+   */
+  public async refreshGroupSnapshotTables(): Promise<string[]> {
+    const cacheDriver = this.queryCache.getCacheDriver();
+    const keys = await cacheDriver.keysStartingWith(this.queryCache.getKey('SQL_PRE_AGGREGATIONS_REFRESH_GROUP', ''));
+    const snapshots: (RefreshGroupSnapshot | null)[] = await Promise.all(keys.map(key => cacheDriver.get(key)));
+    return snapshots.flatMap(snapshot => Object.values(snapshot?.preAggregations || {})
+      .flatMap(({ partitions }) => partitions.map(partition => partition.targetTableName)));
+  }
+
+  /**
+   * Records the tables the members of a refresh group serve, run by the refresh scheduler once
+   * it has been through every partition of the group. Nothing is built: each partition is
+   * checked as a dry-run job would be.
+   *
+   * - Every partition has the version its refresh keys call for: the snapshot takes all of them.
+   * - Some don't, and the group's refresh key hasn't changed since the snapshot: the ones that
+   *   do replace their entries, as the group stays at the same version.
+   * - Some don't, and the refresh key has changed: the snapshot stays as it is until the whole
+   *   group is refreshed for the new version.
+   *
+   * Returns the snapshot now in place, if any.
+   */
+  public async updateRefreshGroupSnapshot(
+    members: RefreshGroupMember[],
+    requestId: string,
+  ): Promise<RefreshGroupSnapshot | null> {
+    const [{ preAggregation: first }] = members;
+    const { refreshGroup } = first;
+    const key = this.refreshGroupSnapshotKey(first);
+
+    const loadCacheByDataSource: Record<string, PreAggregationLoadCache> = {};
+    const groupLoadCache = new PreAggregationLoadCache(
+      () => this.driverFactory(refreshGroup.dataSource || 'default', true),
+      this.queryCache,
+      this,
+      { requestId, dataSource: refreshGroup.dataSource || 'default' }
+    );
+    const refreshKeyValues = await Promise.all(
+      refreshGroup.invalidateKeyQueries.map(keyQuery => groupLoadCache.keyQueryResult(keyQuery, true, QueuePriority.Background))
+    );
+
+    const resolved = await Promise.all(members.map(async ({ preAggregation, partitions }) => ({
+      preAggregation,
+      partitions: await Promise.all(partitions.map(async chain => {
+        const { preAggregationsTablesToTempTables } = await this.loadAllPreAggregationsIfNeeded({
+          preAggregations: chain,
+          preAggregationsLoadCacheByDataSource: loadCacheByDataSource,
+          requestId,
+          isJob: true,
+          dryRun: true,
+        });
+        const target = chain[chain.length - 1];
+        const [, result] = preAggregationsTablesToTempTables[preAggregationsTablesToTempTables.length - 1];
+        return {
+          done: result.versionStatus === 'done',
+          partition: <RefreshGroupSnapshotPartition>{
+            tableName: target.tableName,
+            targetTableName: result.targetTableName,
+            buildRange: target.partitionGranularity ? [target.buildRangeStart, target.buildRangeEnd] : undefined,
+            buildRangeEnd: result.buildRangeEnd,
+            lastUpdatedAt: result.lastUpdatedAt,
+          },
+        };
+      })),
+    })));
+
+    const existing = await this.getRefreshGroupSnapshot(key);
+    const complete = resolved.every(member => member.partitions.every(p => p.done));
+    const sameVersion = !!existing && R.equals(existing.refreshKeyValues, refreshKeyValues);
+
+    let snapshot: RefreshGroupSnapshot | null = existing;
+    if (complete || sameVersion) {
+      snapshot = {
+        refreshKeyValues,
+        updatedAt: new Date().getTime(),
+        preAggregations: Object.fromEntries(resolved.map(({ preAggregation, partitions }) => {
+          const structureVersion = getStructureVersion(preAggregation);
+          const previous = existing?.preAggregations[preAggregation.tableName];
+          const previousPartitions = previous?.structureVersion === structureVersion ? previous.partitions : [];
+          return [preAggregation.tableName, {
+            structureVersion,
+            partitions: partitions
+              .map(({ done, partition }) => (
+                done ? partition : previousPartitions.find(p => p.tableName === partition.tableName)
+              ))
+              .filter(Boolean),
+          }];
+        })),
+      };
+    }
+
+    if (snapshot) {
+      // Written even when unchanged, as it expires once the scheduler stops writing it
+      await this.setRefreshGroupSnapshot(key, snapshot);
+    }
+
+    return snapshot;
+  }
+
+  /**
+   * Serves a pre-aggregation of a refresh group from the group's snapshot. A partition the
+   * snapshot doesn't have, or whose table is gone, holds no data rather than failing the query.
+   * Returns `null` when the snapshot can't serve it: there is no snapshot, it was taken for
+   * another structure of the pre-aggregation, or none of its tables exist.
+   */
+  protected async loadFromRefreshGroupSnapshot(
+    preAggregation: PreAggregationDescription,
+    loadCache: PreAggregationLoadCache,
+  ): Promise<LoadPreAggregationResult | null> {
+    const snapshot = await loadCache.getRefreshGroupSnapshot(preAggregation);
+    const entry = snapshot?.preAggregations[preAggregation.tableName];
+    if (!entry || entry.structureVersion !== getStructureVersion(preAggregation)) {
+      return null;
+    }
+
+    const { versionEntries } = await loadCache.getVersionEntries(preAggregation);
+    const existingTables = new Set(versionEntries.map(e => PreAggregations.targetTableName(e)));
+    const partitions = entry.partitions.filter(p => existingTables.has(p.targetTableName));
+    if (!partitions.length) {
+      return null;
+    }
+
+    const partitionsFor = (dateRange?: QueryDateRange) => (
+      preAggregation.partitionGranularity && dateRange
+        ? partitions.filter(p => !p.buildRange || (p.buildRange[0] <= dateRange[1] && p.buildRange[1] >= dateRange[0]))
+        : partitions
+    );
+    const targetTableNameFor = (selected: RefreshGroupSnapshotPartition[]) => {
+      if (!selected.length) {
+        // A table of the same structure, so the query still runs
+        return `(SELECT * FROM ${partitions[partitions.length - 1].targetTableName} WHERE 1 = 0)`;
+      }
+      if (selected.length === 1) {
+        return selected[0].targetTableName;
+      }
+      return `(${selected.map(p => `SELECT * FROM ${p.targetTableName}`).join(' UNION ALL ')})`;
+    };
+
+    const selected = partitionsFor(preAggregation.matchedTimeDimensionDateRange);
+    const usageTargetTableNames = preAggregation.usageMapping && Object.fromEntries(
+      Object.entries(preAggregation.usageMapping).map(([suffix, usage]) => [
+        suffix,
+        targetTableNameFor(usage.dateRange ? partitionsFor(usage.dateRange) : selected),
+      ])
+    );
+
+    return {
+      targetTableName: targetTableNameFor(selected),
+      refreshKeyValues: [],
+      lastUpdatedAt: getLastUpdatedAtTimestamp(selected.map(p => p.lastUpdatedAt)),
+      buildRangeEnd: selected.length ? selected[selected.length - 1].buildRangeEnd : undefined,
+      isMultiTableUnion: selected.length !== 1,
+      usageTargetTableNames,
+    };
   }
 
   protected preAggBuildStatusRedisKey(tableName: string): string {
@@ -755,8 +987,15 @@ export class PreAggregations {
           },
         );
 
+        // A build or a refresh loads the tables as usual, a query reads the group's snapshot
+        const servedFromRefreshGroup = p.refreshGroup && !p.expandedPartition && !p.rollupLambdaId &&
+          !queryBody.scheduledRefresh && !queryBody.isJob && !queryBody.forceBuildPreAggregations;
+
         const preAggregationPromise = async () => {
-          const loadResult = await loader.loadPreAggregations();
+          const loadResult = (
+            servedFromRefreshGroup &&
+            await this.loadFromRefreshGroupSnapshot(p, getLoadCacheByDataSource(p.dataSource, p.preAggregationsSchema))
+          ) || await loader.loadPreAggregations();
           const usedPreAggregation = {
             ...loadResult,
             preAggregationId: p.preAggregationId,

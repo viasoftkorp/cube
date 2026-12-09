@@ -5607,6 +5607,46 @@ export class BaseQuery {
     );
   }
 
+  /**
+   * The refresh key queries of a refresh group, rendered in the dialect of the cube that defines it.
+   */
+  public refreshGroupInvalidateKeyQueries(groupPath: string): unknown[][] {
+    return this.cacheValue(
+      ['refreshGroupInvalidateKeyQueries', groupPath],
+      () => {
+        const group = this.cubeEvaluator.refreshGroupByPath(groupPath);
+        if (!group) {
+          throw new UserError(`Refresh group '${groupPath}' is not defined`);
+        }
+        const query = this.newSubQueryForCube(group.cube, { rowLimit: null, offset: null, preAggregationQuery: true });
+        const { refreshKey } = group;
+
+        if ('sql' in refreshKey && refreshKey.sql) {
+          return [
+            (query.paramAllocator.buildSqlAndParams(
+              query.evaluateSymbolSqlWithContext(() => query.evaluateSql(group.cube, refreshKey.sql), { preAggregationQuery: true })
+            ) as any[]).concat({
+              external: false,
+              renewalThreshold: refreshKey.every
+                ? query.refreshKeyRenewalThresholdForInterval(refreshKey, false)
+                : query.defaultRefreshKeyRenewalThreshold(),
+            })
+          ];
+        }
+
+        const [sql, external, refreshKeyQuery] = query.everyRefreshKeySql(refreshKey);
+        return [
+          (refreshKeyQuery.paramAllocator.buildSqlAndParams(query.refreshKeySelect(sql)) as any[]).concat({
+            external,
+            renewalThreshold: query.refreshKeyRenewalThresholdForInterval(refreshKey),
+            ...query.localRefreshKeyOptions(refreshKey, refreshKeyQuery),
+          })
+        ];
+      },
+      { cache: this.queryCache }
+    );
+  }
+
   // `any`: preAggregationInvalidateKeyQueries() passes a refresh key whose `every` is optional, tested as a string here
   public refreshKeyRenewalThresholdForInterval(refreshKey: any, everyWithoutSql = true): number {
     const { every } = refreshKey;

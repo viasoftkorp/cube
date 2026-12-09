@@ -1250,7 +1250,10 @@ export class PreAggregationLoader {
             .concat(structureVersionsToSave.map(v => this.targetTableName(v)))
             .concat(versionEntriesToSave.map(v => this.targetTableName(v)))
             .concat([justCreatedTable])
-      ).map(inClientSchema);
+      )
+        // Queries read them until the refresh group moves on, newer versions or not
+        .concat(await this.preAggregations.refreshGroupSnapshotTables())
+        .map(inClientSchema);
       const toDrop = actualTables
         .map(t => `${schema}.${t.table_name || t.TABLE_NAME}`)
         .filter(t => toSave.indexOf(t) === -1);

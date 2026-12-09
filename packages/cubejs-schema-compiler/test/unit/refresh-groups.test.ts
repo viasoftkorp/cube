@@ -1,0 +1,107 @@
+import { PostgresQuery } from '../../src/adapter/PostgresQuery';
+import { prepareCompiler, prepareYamlCompiler } from './PrepareCompiler';
+
+const ordersYaml = (preAggregationRefreshGroup: string) => `
+cubes:
+  - name: orders
+    sql_table: orders
+    refresh_groups:
+      - name: etl
+        refresh_key:
+          sql: SELECT MAX(loaded_at) FROM etl_runs
+    measures:
+      - name: count
+        type: count
+    dimensions:
+      - name: created_at
+        sql: created_at
+        type: time
+    pre_aggregations:
+      - name: daily
+        measures:
+          - count
+        time_dimension: created_at
+        granularity: day
+        refresh_group: ${preAggregationRefreshGroup}
+`;
+
+describe('Refresh groups', () => {
+  it.each(['etl', 'orders.etl'])('describes the group of a pre-aggregation that names it as %s', async refreshGroup => {
+    const compilers = prepareYamlCompiler(ordersYaml(refreshGroup));
+    await compilers.compiler.compile();
+
+    const query = compilers.createQuery(PostgresQuery, {
+      measures: ['orders.count'],
+      timeDimensions: [{ dimension: 'orders.created_at', granularity: 'day' }],
+      timezone: 'UTC',
+    });
+    const [description] = query.preAggregations!.preAggregationsDescription();
+
+    expect(description.refreshGroup).toEqual({
+      id: 'orders.etl',
+      dataSource: 'default',
+      invalidateKeyQueries: [[
+        'SELECT MAX(loaded_at) FROM etl_runs',
+        [],
+        { external: false, renewalThreshold: 10 },
+      ]],
+    });
+  });
+
+  it('renders an every refresh key', async () => {
+    const compilers = prepareCompiler({
+      fileName: 'main.js',
+      content: `
+        cube('orders', {
+          sql_table: 'orders',
+          refreshGroups: [{ name: 'hourly', refreshKey: { every: '1 hour' } }],
+          measures: { count: { type: 'count' } },
+          preAggregations: {
+            total: { measures: [count], refreshGroup: 'hourly' },
+          },
+        });
+        cube('returns', {
+          sql_table: 'returns',
+          measures: { count: { type: 'count' } },
+          preAggregations: {
+            total: { measures: [count], refreshGroup: 'orders.hourly' },
+          },
+        });
+      `,
+    });
+    await compilers.compiler.compile();
+
+    const query = compilers.createQuery(PostgresQuery, { measures: ['returns.count'], timezone: 'UTC' });
+    const [description] = query.preAggregations!.preAggregationsDescription();
+
+    expect(description.refreshGroup.id).toEqual('orders.hourly');
+    expect(description.refreshGroup.invalidateKeyQueries[0][0]).toMatch(/FLOOR\(.*3600\) as refresh_key/);
+  });
+
+  it('rejects a reference to a group that is not defined', async () => {
+    const { compiler } = prepareYamlCompiler(ordersYaml('missing'));
+
+    await expect(compiler.compile()).rejects.toThrow(
+      /Pre-aggregation 'orders.daily' references refresh group 'orders.missing', which is not defined/
+    );
+  });
+
+  it('rejects a pre-aggregation the scheduler does not refresh', async () => {
+    const { compiler } = prepareYamlCompiler(
+      ordersYaml('etl').replace('refresh_group: etl', 'refresh_group: etl\n        scheduled_refresh: false')
+    );
+
+    await expect(compiler.compile()).rejects.toThrow(/has a refresh_group but no scheduled_refresh/);
+  });
+
+  it('rejects a group defined twice', async () => {
+    const { compiler } = prepareYamlCompiler(
+      ordersYaml('etl').replace('    measures:', `      - name: etl
+        refresh_key:
+          every: 1 day
+    measures:`)
+    );
+
+    await expect(compiler.compile()).rejects.toThrow(/Refresh group 'orders.etl' is defined more than once/);
+  });
+});

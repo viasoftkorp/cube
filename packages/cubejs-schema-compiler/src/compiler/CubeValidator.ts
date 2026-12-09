@@ -576,6 +576,7 @@ const BasePreAggregationWithoutPartitionGranularity = {
   useOriginalSqlPreAggregations: Joi.boolean().strict().description("Whether this rollup is built from the cube's original_sql pre-aggregation instead of re-running the cube's SQL"),
   external: Joi.boolean().strict().description('Whether to store the pre-aggregation in Cube Store instead of the source database; defaults to true for rollup and rollup_join unless CUBEJS_EXTERNAL_DEFAULT is false, and to false for original_sql'),
   scheduledRefresh: Joi.boolean().strict().description('Whether to refresh this pre-aggregation on schedule'),
+  refreshGroup: Joi.string().description("Refresh group the pre-aggregation is served with, as cube.group, or the group's name alone for a group of this cube: queries read the tables every pre-aggregation of the group had at the end of the same completed refresh"),
   indexes: Joi.object().pattern(identifierRegex, Joi.alternatives().try(
     Joi.object().keys({
       sql: Joi.func().required().description('SQL expression for the index')
@@ -839,6 +840,25 @@ const CubeRefreshKeySchema = condition(
     requireOneOf('every', 'sql', 'immutable')
   )
 );
+
+const RefreshGroupRefreshKeySchema = condition(
+  (s) => defined(s.sql),
+  Joi.object().keys({
+    sql: Joi.func().required().description('SQL query whose result changing starts a new version of the group'),
+    every: everyInterval.description(refreshKeySqlEveryDescription),
+  }),
+  Joi.object().keys({
+    every: Joi.alternatives().try(everyInterval, everyCronInterval).required().description("Interval that starts a new version of the group (e.g., '1 hour', '1 day')"),
+    timezone: everyCronTimeZone.description('Timezone for refresh scheduling'),
+  })
+);
+
+const RefreshGroupsSchema = Joi.array().items(Joi.object().keys({
+  name: identifier.required().description('Name of the refresh group, unique within the cube'),
+  refreshKey: RefreshGroupRefreshKeySchema.required().description(
+    'When the group moves to a new version. Until every pre-aggregation of the group is refreshed for the new version, queries keep reading the tables of the previous one'
+  ),
+}));
 
 const measureType = Joi.string().valid(
   'number', 'string', 'boolean', 'time', 'sum', 'avg', 'min', 'max', 'countDistinct', 'countDistinctApprox'
@@ -1256,6 +1276,7 @@ const baseSchema = {
 };
 
 const cubeSchema = inherit(baseSchema, {
+  refreshGroups: RefreshGroupsSchema.description('Groups of pre-aggregations that are refreshed and served together, so a query never mixes tables refreshed at different times'),
   sql: Joi.func().description('SQL query whose result is the table the cube queries; use instead of sql_table'),
   sqlTable: Joi.func().description('Database table name for the cube'),
   calendar: Joi.boolean().strict().description('Designates this cube as a calendar cube, enabling custom time shifts and granularities for fiscal calendars and other non-standard time calculations.'),

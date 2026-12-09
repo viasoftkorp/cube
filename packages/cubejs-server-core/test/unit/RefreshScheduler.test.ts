@@ -1,6 +1,7 @@
 import R from 'ramda';
 import { BaseDriver, QueryWithParams } from '@cubejs-backend/query-orchestrator';
 import { pausePromise, SchemaFileRepository, createPromiseLock, testLogger } from '@cubejs-backend/shared';
+import type { NormalizedQuery } from '@cubejs-backend/api-gateway';
 import { CubejsServerCore, CompilerApi, OrchestratorApi, RefreshScheduler } from '../../src';
 
 const schemaContent = `
@@ -396,6 +397,57 @@ cube('Foo', {
   ]),
 };
 
+const repositoryWithRefreshGroup: SchemaFileRepository = {
+  localPath: () => __dirname,
+  dataSchemaFiles: () => Promise.resolve([
+    { fileName: 'orders.yml', content: `
+cubes:
+  - name: Orders
+    sql_table: orders
+    refresh_groups:
+      - name: etl
+        refresh_key:
+          sql: SELECT group_version
+          every: 1 second
+    measures:
+      - name: count
+        type: count
+    dimensions:
+      - name: time
+        sql: timestamp
+        type: time
+    pre_aggregations:
+      - name: daily
+        measures:
+          - count
+        time_dimension: time
+        granularity: day
+        partition_granularity: month
+        scheduled_refresh: true
+        refresh_group: etl
+        refresh_key:
+          sql: SELECT daily_version
+          every: 1 second
+` },
+    { fileName: 'returns.js', content: `
+      cube('Returns', {
+        sql: 'select * from returns',
+        measures: {
+          count: { type: 'count' },
+        },
+        preAggregations: {
+          total: {
+            measures: [count],
+            scheduledRefresh: true,
+            refreshGroup: 'Orders.etl',
+            refreshKey: { sql: 'SELECT total_version', every: '1 second' },
+          },
+        },
+      });
+    ` },
+  ]),
+};
+
 class MockDriver extends BaseDriver {
   public tables: any[] = [];
 
@@ -421,6 +473,9 @@ class MockDriver extends BaseDriver {
 
   public queryAttempts: number = 0;
 
+  /** Values of the refresh keys whose SQL selects them, by name */
+  public refreshKeyValues: Record<string, unknown> = {};
+
   public constructor() {
     super();
   }
@@ -441,6 +496,11 @@ class MockDriver extends BaseDriver {
 
     if (query.includes('sql_cube_refresh')) {
       promise = promise.then(() => [{ refresh_key: 'sql-key' }]);
+    }
+
+    const refreshKeyName = Object.keys(this.refreshKeyValues).find(name => query.includes(`SELECT ${name}`));
+    if (refreshKeyName) {
+      promise = promise.then(() => [{ refresh_key: this.refreshKeyValues[refreshKeyName] }]);
     }
 
     // Simulate query failure for backoff testing
@@ -700,6 +760,126 @@ describe('Refresh Scheduler', () => {
         break;
       }
     }
+  });
+
+  test('Refresh group serves the tables of its last complete refresh', async () => {
+    process.env.CUBEJS_EXTERNAL_DEFAULT = 'false';
+    const { refreshScheduler, mockDriver, serverCore, compilerApi } = setupScheduler({
+      repository: repositoryWithRefreshGroup,
+      skipAssertSecurityContext: true,
+    });
+    const ctx = { authInfo: {}, securityContext: {}, requestId: 'refresh-group' };
+    mockDriver.refreshKeyValues = { group_version: 1, daily_version: 1, total_version: 1 };
+
+    const orchestratorApi = await serverCore.getOrchestratorApi(ctx);
+    const preAggregations = orchestratorApi.getQueryOrchestrator().getPreAggregations();
+
+    let refreshCounter = 0;
+    const refresh = async () => {
+      // `every: 1 second` refresh keys are renewed after a second, by a request other than the last one
+      await mockDriver.delay(1100);
+      refreshCounter++;
+
+      for (let i = 0; i < 1000; i++) {
+        const { finished } = await refreshScheduler.runScheduledRefresh({ ...ctx, requestId: `refresh-group-${refreshCounter}` }, {
+          concurrency: 1, workerIndices: [0], timezones: ['UTC'],
+        });
+
+        if (finished) {
+          return;
+        }
+      }
+      throw new Error('Scheduled refresh did not finish');
+    };
+
+    // The tables a query reads for each pre-aggregation, by its table name
+    const servedTables = async () => {
+      const result: Record<string, string> = {};
+
+      for (const query of [
+        { measures: ['Orders.count'], timeDimensions: [{ dimension: 'Orders.time', granularity: 'day' }], timezone: 'UTC' },
+        { measures: ['Returns.count'], timezone: 'UTC' },
+      ] as NormalizedQuery[]) {
+        const sqlQuery = await compilerApi.getSql(query);
+        const { preAggregationsTablesToTempTables } = await preAggregations.loadAllPreAggregationsIfNeeded({
+          preAggregations: sqlQuery.preAggregations,
+          requestId: 'refresh-group-query',
+        });
+
+        for (const [tableName, { targetTableName }] of preAggregationsTablesToTempTables) {
+          result[tableName] = targetTableName;
+        }
+      }
+      return result;
+    };
+
+    const snapshot = async () => {
+      const sqlQuery = await compilerApi.getSql({ measures: ['Returns.count'], timezone: 'UTC' });
+      return preAggregations.getRefreshGroupSnapshot(preAggregations.refreshGroupSnapshotKey(sqlQuery.preAggregations[0]));
+    };
+    const snapshotTables = async () => R.map(
+      ({ partitions }) => partitions.map(p => p.targetTableName),
+      (await snapshot())!.preAggregations,
+    );
+
+    await refresh();
+    const first = await snapshotTables();
+    expect(Object.keys(first).sort()).toEqual([
+      'stb_pre_aggregations.orders_daily',
+      'stb_pre_aggregations.returns_total',
+    ]);
+    expect(first['stb_pre_aggregations.orders_daily']).toHaveLength(1);
+    expect(first['stb_pre_aggregations.returns_total']).toHaveLength(1);
+    expect(await servedTables()).toEqual({
+      'stb_pre_aggregations.orders_daily': first['stb_pre_aggregations.orders_daily'][0],
+      'stb_pre_aggregations.returns_total': first['stb_pre_aggregations.returns_total'][0],
+    });
+
+    // The group's refresh key is the same: a rebuilt table replaces its entry right away
+    mockDriver.refreshKeyValues.daily_version = 2;
+    await refresh();
+    const second = await snapshotTables();
+    expect(second['stb_pre_aggregations.orders_daily']).not.toEqual(first['stb_pre_aggregations.orders_daily']);
+    expect(second['stb_pre_aggregations.returns_total']).toEqual(first['stb_pre_aggregations.returns_total']);
+
+    // A new version of the group: until every member has its table, the group serves the old ones
+    mockDriver.refreshKeyValues = { group_version: 2, daily_version: 3, total_version: 2 };
+    mockDriver.failQueryPattern = /returns/;
+    mockDriver.shouldFailQuery = true;
+    await refresh();
+    expect(await snapshotTables()).toEqual(second);
+    expect(await servedTables()).toEqual({
+      'stb_pre_aggregations.orders_daily': second['stb_pre_aggregations.orders_daily'][0],
+      'stb_pre_aggregations.returns_total': second['stb_pre_aggregations.returns_total'][0],
+    });
+    // A newer version of a member isn't dropped while the snapshot names an older one
+    expect(mockDriver.tables).toEqual(expect.arrayContaining(second['stb_pre_aggregations.orders_daily']));
+
+    // Every member is refreshed for the new version: the group switches to all of them at once
+    mockDriver.shouldFailQuery = false;
+    // Past the backoff of the failed build
+    await mockDriver.delay(2000);
+    await refresh();
+    const third = await snapshotTables();
+    expect(third['stb_pre_aggregations.orders_daily']).not.toEqual(second['stb_pre_aggregations.orders_daily']);
+    expect(third['stb_pre_aggregations.returns_total']).not.toEqual(second['stb_pre_aggregations.returns_total']);
+    expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 2 }]]);
+
+    // A partition the snapshot doesn't have holds no data instead of failing or being built
+    const outOfRange = await compilerApi.getSql(<NormalizedQuery>{
+      measures: ['Orders.count'],
+      timeDimensions: [{ dimension: 'Orders.time', granularity: 'day', dateRange: ['2021-03-01', '2021-03-31'] }],
+      timezone: 'UTC',
+    });
+    const createdTables = mockDriver.createdTables.length;
+    const { preAggregationsTablesToTempTables } = await preAggregations.loadAllPreAggregationsIfNeeded({
+      preAggregations: outOfRange.preAggregations,
+      requestId: 'refresh-group-out-of-range',
+    });
+    expect(preAggregationsTablesToTempTables.map(([, { targetTableName }]) => targetTableName)).toEqual([
+      `(SELECT * FROM ${third['stb_pre_aggregations.orders_daily'][0]} WHERE 1 = 0)`,
+    ]);
+    expect(mockDriver.createdTables).toHaveLength(createdTables);
   });
 
   test('Manual build', async () => {

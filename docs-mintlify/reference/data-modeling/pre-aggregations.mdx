@@ -1433,6 +1433,27 @@ cube(`orders`, {
 
 </CodeGroup>
 
+### `refresh_group`
+
+Puts the pre-aggregation into a [refresh group][ref-cube-refresh-groups]:
+queries read the tables that every pre-aggregation of the group had at the end
+of the same completed refresh. Reference a group of the same cube by its name,
+or a group of another cube as `cube_name.group_name`.
+
+Only `rollup` and `original_sql` pre-aggregations with
+[`scheduled_refresh`][self-scheduled-refresh] can join a refresh group. For a
+`rollup_join` or `rollup_lambda`, put the rollups it references into the group.
+
+```yaml
+pre_aggregations:
+  - name: returns_by_day
+    measures:
+      - CUBE.count
+    time_dimension: CUBE.created_at
+    granularity: day
+    refresh_group: orders.nightly_load
+```
+
 ### `build_range_start` and `build_range_end`
 
 <Warning>
@@ -1959,3 +1980,5 @@ cube(`orders`, {
 [ref-custom-granularity]: /reference/data-modeling/dimensions#granularities
 [ref-env-allow-non-strict]: /reference/configuration/environment-variables#cubejs-pre-aggregations-allow-non-strict-date-range-match
 [ref-rollup-join-indexing]: /docs/pre-aggregations/using-pre-aggregations#indexing-the-joined-rollup-for-partition-pruning
+[ref-cube-refresh-groups]: /reference/data-modeling/cube#refresh_groups
+[self-scheduled-refresh]: #scheduled_refresh

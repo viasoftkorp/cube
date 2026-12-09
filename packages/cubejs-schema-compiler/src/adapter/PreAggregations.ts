@@ -596,6 +596,11 @@ export class PreAggregations {
       unionWithSourceData: rollup?.unionWithSourceData,
       rollupLambdaId: rollup?.rollupLambdaId,
       lastRollupLambda: rollup?.lastRollupLambda,
+      refreshGroup: preAggregation.refreshGroup && {
+        id: preAggregation.refreshGroup,
+        dataSource: this.query.cubeEvaluator.cubeDataSource(preAggregation.refreshGroup),
+        invalidateKeyQueries: this.query.refreshGroupInvalidateKeyQueries(preAggregation.refreshGroup),
+      },
     };
   }
 

@@ -9,7 +9,8 @@ import {
   PreAggregationDescription,
   PreAggregationPartitionRangeLoader,
   PreAggregationVersionStatus,
-  QueuePriority
+  QueuePriority,
+  RefreshGroupMember,
 } from '@cubejs-backend/query-orchestrator';
 
 import { CubejsServerCore } from './server';
@@ -805,6 +806,53 @@ export class RefreshScheduler {
 
     const orchestratorApi = await this.serverCore.getOrchestratorApi(context);
     await orchestratorApi.updateRefreshEndReached();
+
+    // Workers split the partitions but each one checks every partition of a group, so one does it
+    if (workerIndices.includes(0)) {
+      await this.updateRefreshGroupSnapshots(context, compilerApi, queryingOptions);
+    }
+  }
+
+  /**
+   * Records the tables each refresh group serves, once a pass of the scheduler has been through
+   * every partition. See `PreAggregations.updateRefreshGroupSnapshot`.
+   */
+  protected async updateRefreshGroupSnapshots(
+    context: RequestContext,
+    compilerApi: CompilerApi,
+    queryingOptions: ScheduledRefreshQueryingOptions
+  ) {
+    const grouped = (await compilerApi.scheduledPreAggregations()).filter(p => p.preAggregation.refreshGroup);
+    if (!grouped.length) {
+      return;
+    }
+
+    const orchestratorApi = await this.serverCore.getOrchestratorApi(context);
+    const preAggregations = orchestratorApi.getQueryOrchestrator().getPreAggregations();
+    const membersBySnapshot: Record<string, RefreshGroupMember[]> = {};
+
+    await Promise.all(queryingOptions.timezones.map(timezone => Promise.all(grouped.map(async preAggregation => {
+      const { queryBody } = await this.refreshQueryBodyForPreAggregation(
+        context, compilerApi, preAggregation, { ...queryingOptions, timezone }
+      );
+      const description = queryBody?.preAggregations.find(p => p.preAggregationId === preAggregation.id);
+      if (!description?.refreshGroup) {
+        return;
+      }
+
+      const { groupedPartitionPreAggregations } = await orchestratorApi.expandPartitionsInPreAggregations(queryBody);
+      const dependencies = groupedPartitionPreAggregations.slice(0, -1).flat();
+      const partitions = groupedPartitionPreAggregations[groupedPartitionPreAggregations.length - 1] || [];
+      const key = preAggregations.refreshGroupSnapshotKey(description);
+      membersBySnapshot[key] = (membersBySnapshot[key] || []).concat([{
+        preAggregation: description,
+        partitions: partitions.map(partition => dependencies.concat([partition])),
+      }]);
+    }))));
+
+    await Promise.all(Object.values(membersBySnapshot).map(
+      members => preAggregations.updateRefreshGroupSnapshot(members, context.requestId)
+    ));
   }
 
   public async buildPreAggregations(
