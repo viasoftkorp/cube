@@ -405,6 +405,15 @@ describe('sqlApiLoad watermarks', () => {
 
     expect(adapterApi.executedQueries[0].watermarks).toEqual({ ...watermarks[0], ...watermarks[1] });
   });
+
+  test('sqlQuery with a watermark param no cube query renders is refused', async () => {
+    const adapterApi = new FreshnessAdapterApiMock();
+
+    const response = await sqlApiLoad(adapterApi, ['SELECT ?', ['__cube_watermark__:payroll.load']]);
+
+    expect(adapterApi.executedQueries).toHaveLength(0);
+    expect(JSON.stringify(response)).toContain('The SQL query holds a watermark param no cube query renders');
+  });
 });
 
 describe('preAggregationMatch', () => {

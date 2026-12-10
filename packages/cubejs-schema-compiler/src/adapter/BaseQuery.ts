@@ -27,6 +27,7 @@ import {
   findMinGranularityDimension,
   watermarkParam,
   watermarkParamGroup,
+  WATERMARK_PARAM_PREFIX,
 } from '@cubejs-backend/shared';
 
 import type { CompilerCache } from '../compiler/CompilerCache';
@@ -333,8 +334,24 @@ export class BaseQuery {
 
     this.orderHashToString = this.orderHashToString.bind(this);
     this.defaultOrder = this.defaultOrder.bind(this);
+    BaseQuery.assertNoWatermarkParams([this.options.filters, this.options.expressionParams]);
     this.paramAllocator = this.options.paramAllocator || this.newParamAllocator(this.options.expressionParams);
     this.initFromOptions();
+  }
+
+  /**
+   * Only `WATERMARK` renders a watermark param. A caller's value that looks like one would make
+   * the orchestrator replace it with a refresh group's watermark, of any group the caller names.
+   */
+  protected static assertNoWatermarkParams(value: unknown): void {
+    if (watermarkParamGroup(value)) {
+      throw new UserError(`A query value can't start with '${WATERMARK_PARAM_PREFIX}'`);
+    }
+    if (Array.isArray(value)) {
+      value.forEach(item => BaseQuery.assertNoWatermarkParams(item));
+    } else if (value && typeof value === 'object') {
+      Object.values(value).forEach(item => BaseQuery.assertNoWatermarkParams(item));
+    }
   }
 
   public extractDimensionsAndMeasures(filters: any[] = []) {

@@ -15,6 +15,7 @@ import {
   QueryAlias,
   CacheMode,
   LoggerFn,
+  watermarkParamGroup,
 } from '@cubejs-backend/shared';
 import {
   ResultArrayWrapper,
@@ -2801,6 +2802,12 @@ class ApiGateway {
       };
 
       if (request.sqlQuery) {
+        // Only WATERMARK renders a watermark param: one in the pushed-down SQL must come from
+        // a cube query it is built over, or it could read any refresh group's watermark
+        const renderedWatermarkParams = new Set(sqlQueries.flatMap(q => (q.sql?.[1] || []).filter(watermarkParamGroup)));
+        if ((request.sqlQuery[1] || []).some(param => watermarkParamGroup(param) && !renderedWatermarkParams.has(param))) {
+          throw new UserError('The SQL query holds a watermark param no cube query renders');
+        }
         const finalQuery: QueryBody = {
           query: request.sqlQuery[0],
           values: request.sqlQuery[1],

@@ -150,6 +150,7 @@ cubes:
       expect(sql).toMatch(/FOR TIMESTAMP AS OF \$1/);
       expect(params).toEqual(['__cube_watermark__:orders.etl']);
       expect(query.watermarkQueries(params)).toEqual({ 'orders.etl': groupKeyQuery });
+
     });
 
     it('renders in the SQL and refresh keys of a pre-aggregation, which is in the cube\'s group', async () => {
@@ -189,6 +190,28 @@ cubes:
 
       expect(description.refreshGroup).toBeUndefined();
       expect(description.invalidateKeyQueries[description.invalidateKeyQueries.length - 1]).toEqual(groupKeyQuery);
+    });
+
+    it('refuses a query value that looks like a WATERMARK param', async () => {
+      const compilers = prepareYamlCompiler(watermarkYaml.replace('    dimensions:\n', `    dimensions:
+      - name: status
+        sql: status
+        type: string
+`));
+      await compilers.compiler.compile();
+
+      // It would read the watermark of any group it names, one the caller can't query included
+      const forged = '__cube_watermark__:payroll.load';
+      expect(() => compilers.createQuery(PostgresQuery, {
+        measures: ['orders.count'],
+        filters: [{ or: [{ member: 'orders.status', operator: 'equals', values: ['shipped', forged] }] }],
+        timezone: 'UTC',
+      })).toThrow("A query value can't start with '__cube_watermark__:'");
+      expect(() => compilers.createQuery(PostgresQuery, {
+        measures: ['orders.count'],
+        expressionParams: [forged],
+        timezone: 'UTC',
+      })).toThrow("A query value can't start with '__cube_watermark__:'");
     });
 
     it('versions a rollup of another cube with the watermark of a grouped cube it joins', async () => {
