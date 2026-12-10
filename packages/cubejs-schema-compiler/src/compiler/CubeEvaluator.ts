@@ -400,6 +400,10 @@ export class CubeEvaluator extends CubeSymbols {
       this.prepareRefreshGroupReferences(cube, errorReporter.forFile(cube.fileName));
     }
 
+    for (const cube of validCubes.filter(c => this.evaluatedCubes[c.name])) {
+      this.warnOfGroupedLambdaRollups(cube, errorReporter.forFile(cube.fileName));
+    }
+
     if (this.options.internStrings) {
       for (const cube of validCubes) {
         this.internCubeStrings(cube);
@@ -1281,8 +1285,13 @@ export class CubeEvaluator extends CubeSymbols {
         cube.preAggregations[preAggregationName] = { ...preAggregation, refreshGroup: path };
       }
     }
+  }
 
-    // A lambda unions its rollups with live data, so it reads their newest tables
+  /**
+   * Warns of a lambda over grouped rollups: it unions them with live data, so it reads their
+   * newest tables. Run once every cube's group references are resolved.
+   */
+  protected warnOfGroupedLambdaRollups(cube: any, errorReporter: ErrorReporter) {
     const lambdas = (Object.entries(cube.preAggregations || {}) as [string, any][])
       .filter(([, preAggregation]) => preAggregation.type === 'rollupLambda' && preAggregation.rollupReferences);
 

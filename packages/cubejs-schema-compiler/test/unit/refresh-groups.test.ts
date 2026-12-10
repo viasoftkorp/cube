@@ -563,6 +563,57 @@ cubes:
     }
   });
 
+  it('warns of a rollup_lambda over the rollups of a grouped cube defined after it', async () => {
+    const warning = jest.spyOn(ErrorReporter.prototype, 'warning');
+
+    try {
+      const { compiler } = prepareYamlCompiler(`
+cubes:
+  - name: lambdas
+    sql_table: orders
+    measures:
+      - name: count
+        type: count
+    dimensions:
+      - name: created_at
+        sql: created_at
+        type: time
+    pre_aggregations:
+      - name: lambda
+        type: rollup_lambda
+        rollups:
+          - orders.daily
+  - name: orders
+    sql_table: orders
+    refresh_group: etl
+    refresh_groups:
+      - name: etl
+        watermark:
+          sql: SELECT MAX(loaded_at) FROM etl_runs
+    measures:
+      - name: count
+        type: count
+    dimensions:
+      - name: created_at
+        sql: created_at
+        type: time
+    pre_aggregations:
+      - name: daily
+        measures:
+          - count
+        time_dimension: created_at
+        granularity: day
+`);
+      await compiler.compile();
+
+      expect(warning).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringMatching(/^Rollup lambda 'lambdas.lambda' reads the newest tables of orders.daily, not the tables of their refresh group/),
+      }));
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it('rejects a group defined twice', async () => {
     const { compiler } = prepareYamlCompiler(
       ordersYaml('etl').replace('    measures:', `      - name: etl
