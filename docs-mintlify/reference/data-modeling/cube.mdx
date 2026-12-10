@@ -674,16 +674,14 @@ whole group takes. If it changes again before every pre-aggregation of the
 group is refreshed for the same value, queries keep reading the tables recorded
 for an older value.
 
-Until the group has been fully refreshed once, queries read the latest tables
-of each of its pre-aggregations as usual, and `WATERMARK` reads the group's
-current `watermark`. A change to the SQL of any pre-aggregation of the group or
-of its `watermark` starts the group anew: its previous record is no longer read,
-so queries read the latest tables again until the whole group is refreshed.
-Queries also read the latest tables once the group's
-record expires: it lasts for
+Until the group has been fully refreshed once, queries read the latest tables of
+each of its pre-aggregations as usual, and `WATERMARK` reads the group's current
+`watermark`. A change to the SQL of any pre-aggregation of the group or of its
+`watermark` starts the group anew: its previous record is no longer read, so
+queries read the latest tables again until the whole group is refreshed. Queries
+also read the latest tables once the group's record expires: it lasts for
 [`CUBEJS_TOUCH_PRE_AGG_TIMEOUT`](/reference/configuration/environment-variables#cubejs_touch_pre_agg_timeout)
-after the last refresh worker run that checked the whole group without an
-error.
+after the last refresh worker run that checked the whole group without an error.
 
 Rows of a partition that isn't among the group's recorded tables are left out of
 query results, with no error: a query over only such partitions returns no rows,
@@ -694,15 +692,14 @@ recorded `watermark`. Once the group's `watermark` has changed, a new partition
 is served only after the whole group is refreshed for the new value.
 
 Cube records one set of tables per group, version of the group's SQL, time
-zone,
-[`pre_aggregations_schema`](/reference/configuration/config#pre_aggregations_schema)
+zone, [`pre_aggregations_schema`](/reference/configuration/config#pre_aggregations_schema)
 and pre-aggregation orchestrator id (see
 [`context_to_pre_aggregation_orchestrator_id`](/reference/configuration/config#context_to_pre_aggregation_orchestrator_id)
-for where it comes from). When the pre-aggregations of a group are built from
-different SQL for different tenants, give each tenant its own
-`pre_aggregations_schema` or pre-aggregation orchestrator id: tenants that
-share both keep replacing each other's record, so their queries can mix tables
-refreshed at different times.
+for where it comes from), so tenants whose group is built from different SQL get
+records of their own. When tenants' pre-aggregations are built from the same SQL
+over different data, give each tenant its own `pre_aggregations_schema` or
+pre-aggregation orchestrator id: tenants that share both keep replacing each
+other's record, so their queries can mix tables refreshed at different times.
 
 <CodeGroup>
 

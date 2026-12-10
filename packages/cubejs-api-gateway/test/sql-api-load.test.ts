@@ -389,7 +389,13 @@ describe('sqlApiLoad watermarks', () => {
       return {
         ...api,
         async getSql(...sqlArgs: any[]) {
-          return { ...(await api.getSql(...sqlArgs)), watermarks: watermarks[call++] };
+          const index = call++;
+          const groupId = Object.keys(watermarks[index])[0];
+          return {
+            ...(await api.getSql(...sqlArgs)),
+            watermarks: watermarks[index],
+            watermarkScope: { timezone: 'UTC', preAggregationsSchema: 'stb_pre_aggregations', refreshGroupVersions: { [groupId]: `${groupId}-v1` } },
+          };
         },
       };
     });
@@ -404,6 +410,12 @@ describe('sqlApiLoad watermarks', () => {
     );
 
     expect(adapterApi.executedQueries[0].watermarks).toEqual({ ...watermarks[0], ...watermarks[1] });
+    // ...and the versions of all their groups, for the snapshots their watermarks are read from
+    expect(adapterApi.executedQueries[0].watermarkScope).toEqual({
+      timezone: 'UTC',
+      preAggregationsSchema: 'stb_pre_aggregations',
+      refreshGroupVersions: { 'orders.etl': 'orders.etl-v1', 'returns.etl': 'returns.etl-v1' },
+    });
   });
 
   test('sqlQuery with a watermark param no cube query renders is refused', async () => {

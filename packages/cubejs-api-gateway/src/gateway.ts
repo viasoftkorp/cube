@@ -16,6 +16,7 @@ import {
   CacheMode,
   LoggerFn,
   watermarkParamGroup,
+  WatermarkScope,
 } from '@cubejs-backend/shared';
 import {
   ResultArrayWrapper,
@@ -238,6 +239,17 @@ function publicUsedPreAggregations(
       ),
     ])
   );
+}
+
+/**
+ * The watermark scope of the pushed-down SQL: of every group its cube queries read.
+ */
+function mergeWatermarkScopes(scopes: (WatermarkScope | undefined)[]): WatermarkScope | undefined {
+  const present = scopes.filter((scope): scope is WatermarkScope => !!scope);
+  return present.length ? {
+    ...present[0],
+    refreshGroupVersions: Object.assign({}, ...present.map(scope => scope.refreshGroupVersions)),
+  } : undefined;
 }
 
 /**
@@ -2826,8 +2838,9 @@ class ApiGateway {
           ),
           // ...and so do the watermarks of the refresh groups the others read
           watermarks: Object.assign({}, ...sqlQueries.map(q => q.watermarks || {})),
-          // The same for every cube query of the request
-          watermarkScope: sqlQueries.find(q => q.watermarkScope)?.watermarkScope,
+          // Time zone and schema are the same for every cube query of the request, and each one
+          // carries the versions of the groups it reads
+          watermarkScope: mergeWatermarkScopes(sqlQueries.map(q => q.watermarkScope)),
         };
 
         if (request.streaming) {
