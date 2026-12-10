@@ -453,7 +453,6 @@ export class PreAggregations {
 
   private readonly touchCache: LRUCache<string, true>;
 
-  // Tables whose group key values were recorded lately, so a snapshot step doesn't write them again
   // The values last written for a table, so each is written once per touch period
   protected readonly refreshGroupTableKeyTouchCache: LRUCache<string, string>;
 
@@ -1113,8 +1112,6 @@ export class PreAggregations {
   ): Promise<{
     preAggregationsTablesToTempTables: PreAggTableToTempTable[],
     values: null | string[],
-    /** Set when the query reads WATERMARK: the value of each group's */
-    watermarkValues?: WatermarkValues,
   }> {
     const preAggregations = queryBody.preAggregations || [];
 
@@ -1242,7 +1239,6 @@ export class PreAggregations {
 
     const preAggregationsTablesToTempTables = await preAggregationsTablesToTempTablesPromise;
 
-    let watermarkValues: WatermarkValues | undefined;
     const values = queryParamsReplacement || queryBody.values;
     if (queryBody.watermarks || hasWatermarkParams(values)) {
       // A group whose snapshot served no table of the query reads the watermark it last finished a
@@ -1252,7 +1248,7 @@ export class PreAggregations {
         Object.keys(queryBody.watermarks || {}).filter(groupId => !(groupId in servedWatermarks)),
         queryBody.watermarkScope,
       );
-      watermarkValues = await this.resolveWatermarks(
+      const watermarkValues = await this.resolveWatermarks(
         queryBody.watermarks,
         getLoadCacheByDataSource(queryBody.dataSource, preAggregations[0]?.preAggregationsSchema || ''),
         queryBody,
@@ -1264,7 +1260,6 @@ export class PreAggregations {
     return {
       preAggregationsTablesToTempTables,
       values: queryParamsReplacement,
-      watermarkValues,
     };
   }
 
