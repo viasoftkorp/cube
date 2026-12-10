@@ -110,6 +110,7 @@ class BenchRefreshScheduler extends RefreshScheduler {
 
   protected async updateRefreshGroupSnapshots(...args: Parameters<RefreshScheduler['updateRefreshGroupSnapshots']>) {
     const start = performance.now();
+
     try {
       return await super.updateRefreshGroupSnapshots(...args);
     } finally {
@@ -183,6 +184,7 @@ benchmark('Refresh group benchmark', () => {
         await driver.delay(1100);
         scheduler.snapshotUpdates = [];
         const passStart = performance.now();
+
         for (let i = 0; i < 10000; i++) {
           const { finished } = await scheduler.runScheduledRefresh({ ...ctx, requestId: `bench-${pass++}` }, {
             concurrency: 4, workerIndices: [0, 1, 2, 3], timezones: ['UTC'],
@@ -202,6 +204,7 @@ benchmark('Refresh group benchmark', () => {
       // A pass can end while its last build is still running: the next one waits for it
       let initial = 0;
       let initialSnapshotUpdate = 0;
+
       for (let i = 0; i < 5 && driver.builds < PRE_AGGREGATIONS * PARTITIONS; i++) {
         initial += await refresh();
         initialSnapshotUpdate += scheduler.snapshotUpdates.reduce((a, b) => a + b, 0);
@@ -223,6 +226,7 @@ benchmark('Refresh group benchmark', () => {
         expect(partitions).toEqual(PRE_AGGREGATIONS * PARTITIONS);
         result.snapshotBytes = Buffer.byteLength(JSON.stringify(first));
         start = performance.now();
+
         for (let i = 0; i < QUERIES; i++) {
           JSON.parse(JSON.stringify(first));
         }
@@ -244,6 +248,7 @@ benchmark('Refresh group benchmark', () => {
         timezone: 'UTC',
       })));
       start = performance.now();
+
       for (let i = 0; i < QUERIES; i++) {
         const { preAggregationsTablesToTempTables } = await preAggregations.loadAllPreAggregationsIfNeeded({
           preAggregations: queries[i].preAggregations,
@@ -254,6 +259,7 @@ benchmark('Refresh group benchmark', () => {
       result.queryPreAggregationLoad = `${((performance.now() - start) / QUERIES).toFixed(2)} ms`;
 
       start = performance.now();
+
       for (let i = 0; i < QUERIES; i++) {
         await compilerApi.getSql(<NormalizedQuery>{
           measures: [`Bench.m${i % PRE_AGGREGATIONS}`],
