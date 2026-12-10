@@ -2449,6 +2449,7 @@ describe('PreAggregations', () => {
         preAggregationsTablesToTempTables: list.map(p => [p.tableName, {
           targetTableName: `${p.tableName}_c_s_1`,
           refreshKeyValues: [[{ refresh_key: 2 }]],
+          refreshGroupKeyValues: [[{ refresh_key: 2 }]],
           lastUpdatedAt: 1,
           buildRangeEnd: '2024-01-28T23:59:59.999',
           versionStatus: 'done',
@@ -2487,6 +2488,7 @@ describe('PreAggregations', () => {
         preAggregationsTablesToTempTables: list.map(p => [p.tableName, p.tableName === daily.tableName ? {
           targetTableName: `${p.tableName}_c_s_1`,
           refreshKeyValues: [[{ refresh_key: groupKey }]],
+          refreshGroupKeyValues: [[{ refresh_key: groupKey }]],
           lastUpdatedAt: 1,
           buildRangeEnd: '2024-01-28T23:59:59.999',
           versionStatus: 'done',
@@ -2534,6 +2536,7 @@ describe('PreAggregations', () => {
         preAggregationsTablesToTempTables: list.map(p => [p.tableName, {
           targetTableName: `${p.tableName}_c_s_1`,
           refreshKeyValues: [finished],
+          refreshGroupKeyValues: [finished],
           lastUpdatedAt: 1,
           buildRangeEnd: '2024-01-28T23:59:59.999',
           versionStatus: 'done',

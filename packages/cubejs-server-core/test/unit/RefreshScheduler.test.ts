@@ -404,7 +404,8 @@ const repositoryWithRefreshGroup: SchemaFileRepository = {
     { fileName: 'orders.yml', content: `
 cubes:
   - name: Orders
-    sql_table: orders
+    sql: SELECT * FROM orders WHERE loaded_at <= {WATERMARK}
+    refresh_group: etl
     refresh_groups:
       - name: etl
         watermark:
@@ -432,7 +433,8 @@ cubes:
 ` },
     { fileName: 'returns.js', content: `
       cube('Returns', {
-        sql: 'select * from returns',
+        sql: \`select * from returns where loaded_at <= \${WATERMARK}\`,
+        refreshGroup: 'Orders.etl',
         measures: {
           count: { type: 'count' },
         },
@@ -479,7 +481,7 @@ class MockDriver extends BaseDriver {
 
   public queryAttempts: number = 0;
 
-  /** Values of the refresh keys whose SQL selects them, by name */
+  /** Values of the refresh keys whose SQL selects them, by name: a function gets the query's params */
   public refreshKeyValues: Record<string, unknown> = {};
 
   public constructor() {
@@ -511,7 +513,8 @@ class MockDriver extends BaseDriver {
 
     const refreshKeyName = Object.keys(this.refreshKeyValues).find(name => query.includes(`SELECT ${name}`));
     if (refreshKeyName) {
-      promise = promise.then(() => [{ refresh_key: this.refreshKeyValues[refreshKeyName] }]);
+      const value = this.refreshKeyValues[refreshKeyName];
+      promise = promise.then(() => [{ refresh_key: typeof value === 'function' ? value(values) : value }]);
     }
 
     // Simulate query failure for backoff testing
@@ -894,8 +897,9 @@ describe('Refresh Scheduler', () => {
     second['stb_pre_aggregations.orders_daily'].forEach(t => expect(first['stb_pre_aggregations.orders_daily']).not.toContain(t));
     expect(second['stb_pre_aggregations.returns_total']).toEqual(first['stb_pre_aggregations.returns_total']);
 
-    // A new value of the group's key rebuilds the whole group, even with the members' own keys
-    // unchanged. Until every member is rebuilt, the group serves the tables of the old value.
+    // A new value of the group's key rebuilds every member whose SQL reads WATERMARK, here all of
+    // them, even with their own keys unchanged. Until every member is rebuilt, the group serves the
+    // tables of the old value.
     mockDriver.refreshKeyValues.group_version = 2;
     mockDriver.failQueryPattern = /returns/;
     mockDriver.shouldFailQuery = true;
@@ -1223,6 +1227,219 @@ cubes:
       watermarks: liveQuery.watermarks,
     })).toEqual(['w2']);
     expect(await watermarkOf(live)).toEqual(['w2']);
+  });
+
+  test('A new watermark rebuilds only the pre-aggregations it changes', async () => {
+    process.env.CUBEJS_EXTERNAL_DEFAULT = 'false';
+    const { refreshScheduler, mockDriver, serverCore, compilerApi } = setupScheduler({
+      repository: {
+        localPath: () => __dirname,
+        dataSchemaFiles: () => Promise.resolve([{ fileName: 'model.yml', content: `
+cubes:
+  - name: Orders
+    sql: SELECT * FROM orders WHERE loaded_at <= {WATERMARK}
+    refresh_group: etl
+    refresh_groups:
+      - name: etl
+        watermark:
+          sql: SELECT group_version
+          every: 1 second
+    measures:
+      - name: count
+        type: count
+    pre_aggregations:
+      - name: total
+        measures:
+          - count
+        refresh_key:
+          sql: SELECT orders_version
+          every: 1 second
+  - name: Plain
+    sql_table: plain
+    measures:
+      - name: count
+        type: count
+    pre_aggregations:
+      - name: total
+        measures:
+          - count
+        refresh_group: Orders.etl
+        refresh_key:
+          sql: SELECT plain_version
+          every: 1 second
+  - name: Keyed
+    sql_table: keyed
+    refresh_group: Orders.etl
+    measures:
+      - name: count
+        type: count
+    pre_aggregations:
+      - name: total
+        measures:
+          - count
+        refresh_key:
+          sql: SELECT keyed_version FROM keyed WHERE loaded_at <= {WATERMARK}
+          every: 1 second
+` }]),
+      },
+      skipAssertSecurityContext: true,
+    });
+    const ctx = { authInfo: {}, securityContext: {}, requestId: 'watermark-members' };
+    // Rows of `keyed` loaded up to w3 change its key: it reads the watermark
+    mockDriver.refreshKeyValues = {
+      group_version: 'w1',
+      orders_version: 1,
+      plain_version: 1,
+      keyed_version: (params: unknown[]) => (params.includes('w3') ? 2 : 1),
+    };
+
+    const orchestratorApi = await serverCore.getOrchestratorApi(ctx);
+    const preAggregations = orchestratorApi.getQueryOrchestrator().getPreAggregations();
+
+    let refreshCounter = 0;
+    const refresh = async () => {
+      await mockDriver.delay(1100);
+      refreshCounter++;
+
+      for (let i = 0; i < 1000; i++) {
+        const { finished } = await refreshScheduler.runScheduledRefresh({ ...ctx, requestId: `watermark-members-${refreshCounter}` }, {
+          concurrency: 1, workerIndices: [0], timezones: ['UTC'],
+        });
+        if (finished) {
+          return;
+        }
+      }
+      throw new Error('Scheduled refresh did not finish');
+    };
+    const failing = async (pattern: RegExp) => {
+      mockDriver.failQueryPattern = pattern;
+      mockDriver.shouldFailQuery = true;
+
+      try {
+        await refresh();
+      } finally {
+        mockDriver.shouldFailQuery = false;
+      }
+      // Past the backoff of the failed build
+      await mockDriver.delay(2000);
+    };
+    const snapshot = async () => {
+      const sqlQuery = await compilerApi.getSql(<NormalizedQuery>{ measures: ['Plain.count'], timezone: 'UTC' });
+      return preAggregations.getRefreshGroupSnapshot(preAggregations.refreshGroupSnapshotKey(sqlQuery.preAggregations[0]));
+    };
+    const snapshotTables = async () => R.map(
+      ({ partitions }) => partitions.map(p => p.targetTableName),
+      (await snapshot())!.preAggregations,
+    );
+    // Attempts, failed ones included
+    const builds = (name: string) => mockDriver.createdTables.filter(t => t.tableName.startsWith(`stb_pre_aggregations.${name}`)).length;
+
+    await refresh();
+    expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 'w1' }]]);
+    const first = await snapshotTables();
+    expect(Object.keys(first).sort()).toEqual([
+      'stb_pre_aggregations.keyed_total',
+      'stb_pre_aggregations.orders_total',
+      'stb_pre_aggregations.plain_total',
+    ]);
+    expect([builds('orders_total'), builds('plain_total'), builds('keyed_total')]).toEqual([1, 1, 1]);
+
+    // A new watermark rebuilds the table its SQL reads it in. The others' refresh keys call for
+    // their tables as they are, so they're current for it at once, and wait for that one only.
+    mockDriver.refreshKeyValues.group_version = 'w2';
+    await failing(/CREATE TABLE stb_pre_aggregations\.orders_total/);
+    expect([builds('plain_total'), builds('keyed_total')]).toEqual([1, 1]);
+    expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 'w1' }]]);
+    expect(await snapshotTables()).toEqual(first);
+
+    await refresh();
+    expect([builds('plain_total'), builds('keyed_total')]).toEqual([1, 1]);
+    expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 'w2' }]]);
+    const second = await snapshotTables();
+    expect(second['stb_pre_aggregations.orders_total']).not.toEqual(first['stb_pre_aggregations.orders_total']);
+    expect(second['stb_pre_aggregations.plain_total']).toEqual(first['stb_pre_aggregations.plain_total']);
+    expect(second['stb_pre_aggregations.keyed_total']).toEqual(first['stb_pre_aggregations.keyed_total']);
+
+    // WATERMARK in a refresh key rebuilds the table when the key's value changes with it, and the
+    // group waits for that table too
+    mockDriver.refreshKeyValues.group_version = 'w3';
+    await failing(/CREATE TABLE stb_pre_aggregations\.keyed_total/);
+    expect(builds('plain_total')).toBe(1);
+    expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 'w2' }]]);
+    expect(await snapshotTables()).toEqual(second);
+
+    await refresh();
+    expect(builds('plain_total')).toBe(1);
+    expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 'w3' }]]);
+    const third = await snapshotTables();
+    expect(third['stb_pre_aggregations.orders_total']).not.toEqual(second['stb_pre_aggregations.orders_total']);
+    expect(third['stb_pre_aggregations.keyed_total']).not.toEqual(second['stb_pre_aggregations.keyed_total']);
+    expect(third['stb_pre_aggregations.plain_total']).toEqual(first['stb_pre_aggregations.plain_total']);
+  });
+
+  test('A new watermark no table reads moves its group at once', async () => {
+    process.env.CUBEJS_EXTERNAL_DEFAULT = 'false';
+    const { refreshScheduler, mockDriver, serverCore, compilerApi } = setupScheduler({
+      repository: {
+        localPath: () => __dirname,
+        dataSchemaFiles: () => Promise.resolve([{ fileName: 'plain.yml', content: `
+cubes:
+  - name: Plain
+    sql_table: plain
+    refresh_groups:
+      - name: etl
+        watermark:
+          sql: SELECT group_version
+          every: 1 second
+    measures:
+      - name: count
+        type: count
+    pre_aggregations:
+      - name: total
+        measures:
+          - count
+        refresh_group: etl
+        refresh_key:
+          sql: SELECT plain_version
+          every: 1 second
+` }]),
+      },
+      skipAssertSecurityContext: true,
+    });
+    const ctx = { authInfo: {}, securityContext: {}, requestId: 'watermark-unread' };
+    mockDriver.refreshKeyValues = { group_version: 'w1', plain_version: 1 };
+
+    const orchestratorApi = await serverCore.getOrchestratorApi(ctx);
+    const preAggregations = orchestratorApi.getQueryOrchestrator().getPreAggregations();
+    const refresh = async (requestId: string) => {
+      await mockDriver.delay(1100);
+
+      for (let i = 0; i < 1000; i++) {
+        const { finished } = await refreshScheduler.runScheduledRefresh({ ...ctx, requestId }, {
+          concurrency: 1, workerIndices: [0], timezones: ['UTC'],
+        });
+        if (finished) {
+          return;
+        }
+      }
+      throw new Error('Scheduled refresh did not finish');
+    };
+    const snapshot = async () => {
+      const sqlQuery = await compilerApi.getSql(<NormalizedQuery>{ measures: ['Plain.count'], timezone: 'UTC' });
+      return preAggregations.getRefreshGroupSnapshot(preAggregations.refreshGroupSnapshotKey(sqlQuery.preAggregations[0]));
+    };
+
+    await refresh('watermark-unread-1');
+    const { preAggregations: first } = (await snapshot())!;
+    expect(mockDriver.createdTables).toHaveLength(1);
+
+    // Every partition is checked for the new watermark, and its refresh key calls for its table as
+    // it is: the pass builds nothing and the group moves to the new watermark
+    mockDriver.refreshKeyValues.group_version = 'w2';
+    await refresh('watermark-unread-2');
+    expect(mockDriver.createdTables).toHaveLength(1);
+    expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 'w2' }]]);
+    expect((await snapshot())!.preAggregations).toEqual(first);
   });
 
   test('Manual build', async () => {

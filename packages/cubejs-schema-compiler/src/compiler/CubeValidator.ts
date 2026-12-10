@@ -850,7 +850,7 @@ const RefreshGroupsSchema = Joi.array().items(Joi.object().keys({
     ),
     every: everyInterval.description('How often the watermark query runs'),
   }).required().description(
-    'Until every pre-aggregation of the group is refreshed for a new watermark, queries keep reading the tables of the previous one'
+    'Until every pre-aggregation of the group is current for a new watermark, queries keep reading the tables of the previous one'
   ),
 }));
 

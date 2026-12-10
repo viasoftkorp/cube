@@ -7,7 +7,7 @@ import type { QueryKeyHash, TableQueryResult } from '@cubejs-backend/base-driver
 import { CubeStoreDriver } from '@cubejs-backend/cubestore-driver';
 import { LRUCache } from 'lru-cache';
 
-import { DataSourceQueueOptions, PreAggTableToTempTable, Query, QueryBody, QueryCache, QueryWithParams } from './QueryCache';
+import { DataSourceQueueOptions, PreAggTableToTempTable, Query, QueryBody, QueryCache, QueryWithParams, REFRESH_KEY_CACHE_TTL_SECONDS } from './QueryCache';
 import { DriverFactory, DriverFactoryByDataSource } from './DriverFactory';
 import { QueryQueue } from './QueryQueue';
 import type { QueryQueueOptions } from './QueryQueue';
@@ -210,6 +210,11 @@ export type LoadPreAggregationResult = {
    * of the same structure (`outdated`), or nothing built (`missing_partition`).
    */
   versionStatus?: PreAggregationVersionStatus;
+  /**
+   * Set by a build job of a pre-aggregation in a refresh group: the values of the group's refresh
+   * keys its refresh keys were checked with
+   */
+  refreshGroupKeyValues?: unknown[];
   /** Set by a dry-run build job that isn't `done`: the newest table built for the same structure */
   latestBuilt?: Pick<LoadPreAggregationResult, 'targetTableName' | 'lastUpdatedAt' | 'buildRangeEnd'>;
   lambdaTable?: InlineTable;
@@ -241,7 +246,10 @@ export type LambdaQuery = {
 export type RefreshGroupDescription = {
   /** `cube.group` */
   id: string;
-  /** The group's refresh keys, the last of the pre-aggregation's `invalidateKeyQueries` */
+  /**
+   * The group's refresh keys: its watermark query. Among the pre-aggregation's own
+   * `invalidateKeyQueries` only when its SQL reads the watermark.
+   */
   invalidateKeyQueries: QueryWithParams[];
   /** Of the SQL of the group's pre-aggregations and its watermark: snapshots are kept per version */
   version?: string;
@@ -446,7 +454,8 @@ export class PreAggregations {
   private readonly touchCache: LRUCache<string, true>;
 
   // Tables whose group key values were recorded lately, so a snapshot step doesn't write them again
-  protected readonly refreshGroupTableKeyTouchCache: LRUCache<string, true>;
+  // The values last written for a table, so each is written once per touch period
+  protected readonly refreshGroupTableKeyTouchCache: LRUCache<string, string>;
 
   protected refreshActiveMarkedAt: number = 0;
 
@@ -574,8 +583,9 @@ export class PreAggregations {
   }
 
   /**
-   * The values of its group's refresh keys a table is built for. A table's version can't tell
-   * them once the pre-aggregation's own refresh keys have changed too.
+   * The values of its group's refresh keys a table was last found current with: its own refresh
+   * keys, as checked with them, call for it. A table's version can't tell them, as only a table
+   * built with the watermark is versioned by it.
    */
   public async setRefreshGroupTableKeyValues(targetTableName: string, refreshKeyValues: unknown[]): Promise<void> {
     await this.queryCache.getCacheDriver().set(
@@ -587,13 +597,15 @@ export class PreAggregations {
 
   /**
    * Keeps the record of a table the group serves, or may switch to, as long as the table lasts:
-   * written at build, it would otherwise expire while the table is still in use.
+   * written at build, it would otherwise expire while the table is still in use. A table found
+   * current with newer values gets those.
    */
   protected async touchRefreshGroupTableKeyValues(targetTableName: string, refreshKeyValues: unknown[]): Promise<void> {
-    if (this.refreshGroupTableKeyTouchCache.has(targetTableName)) {
+    const serialized = JSON.stringify(refreshKeyValues);
+    if (this.refreshGroupTableKeyTouchCache.get(targetTableName) === serialized) {
       return;
     }
-    this.refreshGroupTableKeyTouchCache.set(targetTableName, true);
+    this.refreshGroupTableKeyTouchCache.set(targetTableName, serialized);
 
     try {
       await this.setRefreshGroupTableKeyValues(targetTableName, refreshKeyValues);
@@ -622,8 +634,9 @@ export class PreAggregations {
 
   /**
    * Records the tables a refresh group serves. Nothing is built: each partition is checked as a
-   * dry-run job would be. The group's refresh keys are the last of each member's, so a table's
-   * version tells which value of them it was built for.
+   * dry-run job would be, with the group's watermark as of the check. A partition whose own
+   * refresh keys still call for its table is current with that watermark, whether its SQL reads
+   * it or not, so a new watermark that changes none of them moves the snapshot at once.
    */
   public async updateRefreshGroupSnapshot(
     members: RefreshGroupMember[],
@@ -633,10 +646,18 @@ export class PreAggregations {
   ): Promise<RefreshGroupSnapshot | null> {
     const [{ preAggregation: first }] = members;
     const key = this.refreshGroupSnapshotKey(first);
-    const groupKeyCount = first.refreshGroup.invalidateKeyQueries.length;
 
     // Checks take a while: a snapshot another worker writes meanwhile is based on newer ones
     const checkedAt = new Date().getTime();
+    // The group's watermark as of now, which every check then reads: a pass that builds nothing
+    // with it doesn't renew it
+    await Promise.all(R.uniq(members.map(({ preAggregation }) => preAggregation.dataSource || 'default')).flatMap(
+      dataSource => first.refreshGroup.invalidateKeyQueries.map(sqlQuery => this.queryCache.cacheRefreshKeyResult(
+        sqlQuery,
+        REFRESH_KEY_CACHE_TTL_SECONDS,
+        { waitForRenew: true, priority: QueuePriority.Background, requestId, dataSource },
+      ))
+    ));
     const loadCacheByDataSource: Record<string, PreAggregationLoadCache> = {};
     const resolved = await Promise.all(members.map(async ({ preAggregation, partitions }) => ({
       preAggregation,
@@ -657,14 +678,11 @@ export class PreAggregations {
           lastUpdatedAt: built.lastUpdatedAt,
         });
         if (result.versionStatus === 'done') {
-          // The group's refresh keys come last. A dry run that isn't done returns no key values.
-          const groupKeyValues = RefreshGroupKeyValues.normalize(
-            result.refreshKeyValues.slice(result.refreshKeyValues.length - groupKeyCount)
-          );
+          const groupKeyValues = RefreshGroupKeyValues.normalize(result.refreshGroupKeyValues || []);
           await this.touchRefreshGroupTableKeyValues(result.targetTableName, groupKeyValues);
           return { tableName: target.tableName, built: { groupKeyValues, partition: partition(result) } };
         }
-        // Its own refresh keys may have changed since the newest table was built for the group's
+        // Its own refresh keys have changed since the newest table was last current
         const builtGroupKeyValues = result.latestBuilt &&
           await this.getRefreshGroupTableKeyValues(result.latestBuilt.targetTableName);
         if (builtGroupKeyValues) {
@@ -1376,10 +1394,11 @@ export class PreAggregations {
             newVersionEntry: VersionEntry,
             requestId: string,
             invalidationKeys: InvalidationKeys,
+            refreshGroupKeyValues?: unknown[],
             buildRangeEnd?: string,
           }) => {
             const {
-              preAggregation, preAggregationsTablesToTempTables, newVersionEntry, requestId, invalidationKeys, buildRangeEnd
+              preAggregation, preAggregationsTablesToTempTables, newVersionEntry, requestId, invalidationKeys, refreshGroupKeyValues, buildRangeEnd
             } = q;
             const loader = new PreAggregationLoader(
               () => this.driverFactory(dataSource, true),
@@ -1399,7 +1418,7 @@ export class PreAggregations {
               ),
               { requestId, externalRefresh: this.externalRefresh, buildRangeEnd }
             );
-            return loader.refresh(newVersionEntry, invalidationKeys, client);
+            return loader.refresh(newVersionEntry, invalidationKeys, client, refreshGroupKeyValues);
           },
           {
             concurrency: 1,

@@ -181,6 +181,7 @@ export class PreAggregationLoader {
       return {
         ...result,
         refreshKeyValues,
+        ...(this.isJob && this.preAggregation.refreshGroup ? { refreshGroupKeyValues: await this.getRefreshGroupKeyValues() } : {}),
         queryKey: this.isJob
           // We need to return a queryKey value for the jobed build query
           // (initialized by the /cubejs-system/v1/pre-aggregations/jobs
@@ -511,6 +512,18 @@ export class PreAggregationLoader {
     );
   }
 
+  /**
+   * Its refresh group's refresh keys, from the same load cache as its own: the values the table's
+   * own refresh keys are checked with, read from the group's watermark as of then.
+   */
+  protected getRefreshGroupKeyValues(): Promise<unknown[]> {
+    return Promise.all(
+      (this.preAggregation.refreshGroup?.invalidateKeyQueries || []).map(
+        (sqlQuery) => this.loadCache.keyQueryResult(sqlQuery, this.waitForRenew, this.priority(QueuePriority.Interactive))
+      )
+    );
+  }
+
   protected getPartitionInvalidationKeyValues() {
     if (this.preAggregation.partitionInvalidateKeyQueries) {
       return Promise.all(
@@ -552,6 +565,8 @@ export class PreAggregationLoader {
         newVersionEntry,
         requestId: this.requestId,
         invalidationKeys,
+        // Read when the version was: the same queries in the same load cache
+        refreshGroupKeyValues: this.preAggregation.refreshGroup ? await this.getRefreshGroupKeyValues() : undefined,
         forceBuild: this.forceBuild,
         isJob: this.isJob,
         metadata: this.metadata,
@@ -599,7 +614,12 @@ export class PreAggregationLoader {
       : tableName;
   }
 
-  public refresh(newVersionEntry: VersionEntry, invalidationKeys: InvalidationKeys, client: RefreshClient) {
+  public refresh(
+    newVersionEntry: VersionEntry,
+    invalidationKeys: InvalidationKeys,
+    client: RefreshClient,
+    refreshGroupKeyValues?: unknown[],
+  ) {
     const targetTableName = this.targetTableName(newVersionEntry);
     this.updateLastTouch(targetTableName);
 
@@ -623,14 +643,9 @@ export class PreAggregationLoader {
 
     return cancelCombinator(
       async (saveCancelFn: SaveCancelFn) => {
-        const { refreshGroup } = this.preAggregation;
-        if (refreshGroup) {
-          // Written by the build itself: queued callers share one build, each with its own table name.
-          // The group's refresh keys come last.
-          await this.preAggregations.setRefreshGroupTableKeyValues(
-            targetTableName,
-            invalidationKeys.slice(invalidationKeys.length - refreshGroup.invalidateKeyQueries.length),
-          );
+        if (this.preAggregation.refreshGroup && refreshGroupKeyValues) {
+          // Written by the build itself: queued callers share one build, each with its own table name
+          await this.preAggregations.setRefreshGroupTableKeyValues(targetTableName, refreshGroupKeyValues);
         }
 
         await this.reportBuildStatus(targetTableName, {

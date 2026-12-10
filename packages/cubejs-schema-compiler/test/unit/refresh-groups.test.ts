@@ -40,8 +40,9 @@ describe('Refresh groups', () => {
 
     const groupKeyQuery = ['SELECT MAX(loaded_at) FROM etl_runs', [], { external: false, renewalThreshold: 10 }];
     expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery], version: expect.any(String) });
-    // A new value of the group's key rebuilds every pre-aggregation of the group
-    expect(description.invalidateKeyQueries[description.invalidateKeyQueries.length - 1]).toEqual(groupKeyQuery);
+    // Its SQL doesn't read the watermark, so a new one doesn't rebuild it: its own refresh keys decide
+    expect(description.invalidateKeyQueries).not.toContainEqual(groupKeyQuery);
+    expect(description.watermarks).toBeUndefined();
   });
 
   it.each([
@@ -244,6 +245,33 @@ cubes:
         { external: false, renewalThreshold: 10 },
       ]);
       expect(description.watermarks).toEqual({ 'orders.etl': groupKeyQuery });
+      // Its SQL reads the watermark, so a new one rebuilds it
+      expect(description.invalidateKeyQueries[description.invalidateKeyQueries.length - 1]).toEqual(groupKeyQuery);
+    });
+
+    it('rebuilds a pre-aggregation whose refresh key alone reads WATERMARK when that key\'s value changes', async () => {
+      const compilers = prepareYamlCompiler(watermarkYaml.replace(
+        'sql: SELECT * FROM orders FOR TIMESTAMP AS OF {WATERMARK}',
+        'sql_table: orders',
+      ));
+      await compilers.compiler.compile();
+
+      const query = compilers.createQuery(PostgresQuery, {
+        measures: ['orders.count'],
+        timeDimensions: [{ dimension: 'orders.created_at', granularity: 'day' }],
+        timezone: 'UTC',
+      });
+      const [description] = query.preAggregations!.preAggregationsDescription();
+
+      expect(description.loadSql[1]).not.toContain('__cube_watermark__:orders.etl');
+      // The key reads the watermark, and the group's key isn't one of the table's
+      expect(description.invalidateKeyQueries).toEqual([[
+        'SELECT MAX(updated_at) FROM orders WHERE updated_at <= $1',
+        ['__cube_watermark__:orders.etl'],
+        { external: false, renewalThreshold: 10 },
+      ]]);
+      expect(description.watermarks).toEqual({ 'orders.etl': groupKeyQuery });
+      expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery], version: expect.any(String) });
     });
 
     it('versions a pre-aggregation out of the group with the watermark it reads', async () => {

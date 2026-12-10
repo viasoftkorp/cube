@@ -517,13 +517,10 @@ export class PreAggregations {
     const tableName = this.preAggregationTableName(cube, preAggregationName, preAggregation);
     // originalSql refresh keys are cube-level, render them in the dialect its SQL is evaluated in
     const invalidateKeyQuery = preAggregation.type === 'originalSql' ? queryForSqlEvaluation : this.query;
-    // A refresh group's key is one of its members' refresh keys: a new value of it rebuilds the whole group,
-    // and each table's version tells which value of it the table was built for
     const refreshGroupKeyQueries = preAggregation.refreshGroup
       ? this.query.refreshGroupInvalidateKeyQueries(preAggregation.refreshGroup)
       : [];
-    const invalidateKeyQueries = invalidateKeyQuery.preAggregationInvalidateKeyQueries(cube, preAggregation, preAggregationName, queryForSqlEvaluation)
-      .concat(refreshGroupKeyQueries);
+    const invalidateKeyQueries = invalidateKeyQuery.preAggregationInvalidateKeyQueries(cube, preAggregation, preAggregationName, queryForSqlEvaluation);
     // Atm this is only defined in KsqlQuery but without it partitions are recreated on every refresh
     const partitionInvalidateKeyQueries = queryForSqlEvaluation.partitionInvalidateKeyQueries?.(cube, preAggregation) as unknown[][] | undefined;
     if (partitionInvalidateKeyQueries && preAggregation.refreshGroup) {
@@ -614,7 +611,7 @@ export class PreAggregations {
         version: this.query.refreshGroupVersion(preAggregation.refreshGroup),
       },
     };
-    // The queries of the groups whose WATERMARK the pre-aggregation's SQL reads, run before it is
+    // The queries of the groups whose WATERMARK the pre-aggregation reads, run before it is
     const watermarks = this.query.watermarkQueries(
       ...[description.loadSql, description.sql, ...description.invalidateKeyQueries, ...(description.preAggregationStartEndQueries || [])]
         .map(sqlAndParams => (sqlAndParams as unknown[] | undefined)?.[1] as unknown[] | undefined)
@@ -622,20 +619,15 @@ export class PreAggregations {
     if (!watermarks) {
       return description;
     }
-    // A watermark of another group versions the table too, so a new one rebuilds it. The group's
-    // own key stays last, where the orchestrator reads it from.
-    const otherWatermarkQueries = Object.entries(watermarks)
-      .filter(([groupId]) => groupId !== preAggregation.refreshGroup)
-      .map(([, query]) => query);
+    // A watermark is a param: one the table's data is built with versions the table, so a new one
+    // rebuilds it. One only a refresh key reads rebuilds it when that key's value changes.
+    const builtWithWatermarks = this.query.watermarkQueries(
+      (description.loadSql as unknown[])?.[1] as unknown[] | undefined,
+      (description.sql as unknown[])?.[1] as unknown[] | undefined,
+    );
     return {
       ...description,
-      invalidateKeyQueries: otherWatermarkQueries.length
-        ? [
-          ...invalidateKeyQueries.slice(0, invalidateKeyQueries.length - refreshGroupKeyQueries.length),
-          ...otherWatermarkQueries,
-          ...refreshGroupKeyQueries,
-        ]
-        : invalidateKeyQueries,
+      invalidateKeyQueries: invalidateKeyQueries.concat(Object.values(builtWithWatermarks || {})),
       watermarks,
     };
   }

@@ -5631,7 +5631,7 @@ export class BaseQuery {
 
   /**
    * The watermark query of a refresh group, rendered in the dialect of the cube that defines it.
-   * It is the group's refresh key: the last of its pre-aggregations' `invalidateKeyQueries`.
+   * It is the group's refresh key, and one of a pre-aggregation's own when its SQL reads it.
    */
   public refreshGroupInvalidateKeyQueries(groupPath: string): unknown[][] {
     return this.cacheValue(
