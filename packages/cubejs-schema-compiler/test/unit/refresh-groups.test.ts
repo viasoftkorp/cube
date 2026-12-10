@@ -173,6 +173,72 @@ cubes:
       expect(description.watermarks).toEqual({ 'orders.etl': groupKeyQuery });
     });
 
+    it('versions a pre-aggregation out of the group with the watermark it reads', async () => {
+      const compilers = prepareYamlCompiler(watermarkYaml.replace(
+        '        granularity: day\n',
+        '        granularity: day\n        scheduled_refresh: false\n',
+      ));
+      await compilers.compiler.compile();
+
+      const query = compilers.createQuery(PostgresQuery, {
+        measures: ['orders.count'],
+        timeDimensions: [{ dimension: 'orders.created_at', granularity: 'day' }],
+        timezone: 'UTC',
+      });
+      const [description] = query.preAggregations!.preAggregationsDescription();
+
+      expect(description.refreshGroup).toBeUndefined();
+      expect(description.invalidateKeyQueries[description.invalidateKeyQueries.length - 1]).toEqual(groupKeyQuery);
+    });
+
+    it('versions a rollup of another cube with the watermark of a grouped cube it joins', async () => {
+      const compilers = prepareYamlCompiler(`${watermarkYaml.replace('    dimensions:\n', `    dimensions:
+      - name: id
+        sql: id
+        type: number
+        primary_key: true
+`)}
+    joins:
+      - name: customers
+        sql: "{CUBE}.customer_id = {customers.id}"
+        relationship: many_to_one
+
+  - name: customers
+    sql_table: customers
+    dimensions:
+      - name: id
+        sql: id
+        type: number
+        primary_key: true
+      - name: region
+        sql: region
+        type: string
+    pre_aggregations:
+      - name: by_region
+        measures:
+          - orders.count
+        dimensions:
+          - region
+        refresh_key:
+          sql: SELECT MAX(updated_at) FROM customers
+`);
+      await compilers.compiler.compile();
+
+      const query = compilers.createQuery(PostgresQuery, {
+        measures: ['orders.count'],
+        dimensions: ['customers.region'],
+        timezone: 'UTC',
+      });
+      const [description] = query.preAggregations!.preAggregationsDescription();
+
+      expect(description.preAggregationId).toEqual('customers.by_region');
+      expect(description.refreshGroup).toBeUndefined();
+      expect(description.invalidateKeyQueries).toEqual([
+        ['SELECT MAX(updated_at) FROM customers', [], { external: false, renewalThreshold: 10 }],
+        groupKeyQuery,
+      ]);
+    });
+
     it('is an error in a cube without a refresh group', async () => {
       const compilers = prepareYamlCompiler(watermarkYaml.replace('    refresh_group: etl\n', ''));
       await compilers.compiler.compile();

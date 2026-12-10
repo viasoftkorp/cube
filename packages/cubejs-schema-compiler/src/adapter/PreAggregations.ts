@@ -618,7 +618,25 @@ export class PreAggregations {
       ...[description.loadSql, description.sql, ...description.invalidateKeyQueries, ...(description.preAggregationStartEndQueries || [])]
         .map(sqlAndParams => (sqlAndParams as unknown[] | undefined)?.[1] as unknown[] | undefined)
     );
-    return watermarks ? { ...description, watermarks } : description;
+    if (!watermarks) {
+      return description;
+    }
+    // A watermark of another group versions the table too, so a new one rebuilds it. The group's
+    // own key stays last, where the orchestrator reads it from.
+    const otherWatermarkQueries = Object.entries(watermarks)
+      .filter(([groupId]) => groupId !== preAggregation.refreshGroup)
+      .map(([, query]) => query);
+    return {
+      ...description,
+      invalidateKeyQueries: otherWatermarkQueries.length
+        ? [
+          ...invalidateKeyQueries.slice(0, invalidateKeyQueries.length - refreshGroupKeyQueries.length),
+          ...otherWatermarkQueries,
+          ...refreshGroupKeyQueries,
+        ]
+        : invalidateKeyQueries,
+      watermarks,
+    };
   }
 
   private preAggregationTableName(cube: string, preAggregationName: string, preAggregation: { sqlAlias?: string }, skipSchema: boolean = false): string {

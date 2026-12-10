@@ -232,6 +232,18 @@ export class PreAggregationLoadCache {
     return this.queryResults[memoKey];
   }
 
+  /**
+   * The key query's result this load cache or the cache driver holds, without running the query.
+   */
+  public async cachedKeyQueryResult(sqlQuery: QueryWithParams): Promise<unknown | undefined> {
+    const memoKey = this.queryCache.refreshKeyCacheKey(sqlQuery, this.dataSource);
+    if (this.queryResults[memoKey]) {
+      return this.queryResults[memoKey];
+    }
+    const entry = await this.queryCache.getCacheDriver().get<{ result: unknown }>(memoKey);
+    return entry ? entry.result : undefined;
+  }
+
   public hasKeyQueryResult(keyQuery: QueryWithParams) {
     return !!this.queryResults[this.queryCache.refreshKeyCacheKey(keyQuery, this.dataSource)];
   }

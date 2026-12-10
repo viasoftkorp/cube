@@ -708,6 +708,29 @@ export class PreAggregations {
   }
 
   /**
+   * The watermarks a query or build renders WATERMARK with, beyond the `known` ones. An instance
+   * that leaves refreshes to a refresh worker reads the values that worker cached, and runs a
+   * watermark query itself only when none is cached yet.
+   */
+  protected async resolveWatermarks(
+    queries: WatermarkQueries | undefined,
+    loadCache: PreAggregationLoadCache,
+    queryBody: QueryBody,
+    known: WatermarkValues,
+  ): Promise<WatermarkValues> {
+    let values = known;
+    if (this.externalRefresh && !queryBody.isJob) {
+      const missing = Object.entries(queries || {}).filter(([groupId]) => !(groupId in values));
+      const cached = await Promise.all(missing.map(async ([groupId, query]) => [groupId, await loadCache.cachedKeyQueryResult(query)] as const));
+      values = {
+        ...values,
+        ...Object.fromEntries(cached.filter(([, result]) => result !== undefined).map(([groupId, result]) => [groupId, watermarkValueFromResult(result)])),
+      };
+    }
+    return resolveWatermarks(queries, loadCache, queryBody.cacheMode === 'must-revalidate', QueuePriority.Interactive, values);
+  }
+
+  /**
    * `null` when the snapshot can't serve the pre-aggregation, so it loads as usual. A partition
    * the snapshot lacks, or whose table is gone, holds no data.
    */
@@ -1095,12 +1118,24 @@ export class PreAggregations {
     const preAggregationsTablesToTempTablesPromise =
       preAggregations.map((p: PreAggregationDescription, i) => async (preAggregationsTablesToTempTables: PreAggregationTableToTempTable[]) => {
         const loadCache = getLoadCacheByDataSource(p.dataSource, p.preAggregationsSchema);
+
+        // Builds, and pre-aggregations a later one is built from, never read snapshot tables.
+        // A function, so that only grouped pre-aggregations scan the later ones' SQL.
+        const readsForBuild = () => queryBody.scheduledRefresh || queryBody.isJob || queryBody.forceBuildPreAggregations ||
+          this.isBuildDependency(preAggregations, i);
+        const servedFromRefreshGroup = p.refreshGroup && !p.expandedPartition && !p.rollupLambdaId && !readsForBuild();
+
+        const snapshotResult = servedFromRefreshGroup && await this.loadFromRefreshGroupSnapshot(p, loadCache);
+        if (snapshotResult) {
+          const snapshot = await loadCache.getRefreshGroupSnapshot(p);
+          if (snapshot) {
+            servedWatermarks[p.refreshGroup.id] = watermarkValueFromResult(snapshot.refreshKeyValues[0]);
+          }
+        }
+
         // A build reads the watermark its group key, the same query in the same load cache, versions it with
         const loaded = p.watermarks
-          ? replaceWatermarksInDescription(
-            p,
-            await resolveWatermarks(p.watermarks, loadCache, waitForRenew, QueuePriority.Interactive),
-          )
+          ? replaceWatermarksInDescription(p, await this.resolveWatermarks(p.watermarks, loadCache, queryBody, servedWatermarks))
           : p;
         const loader = new PreAggregationPartitionRangeLoader(
           () => this.driverFactory(p.dataSource || 'default', true),
@@ -1128,20 +1163,7 @@ export class PreAggregations {
           },
         );
 
-        // Builds, and pre-aggregations a later one is built from, never read snapshot tables.
-        // A function, so that only grouped pre-aggregations scan the later ones' SQL.
-        const readsForBuild = () => queryBody.scheduledRefresh || queryBody.isJob || queryBody.forceBuildPreAggregations ||
-          this.isBuildDependency(preAggregations, i);
-        const servedFromRefreshGroup = p.refreshGroup && !p.expandedPartition && !p.rollupLambdaId && !readsForBuild();
-
         const preAggregationPromise = async () => {
-          const snapshotResult = servedFromRefreshGroup && await this.loadFromRefreshGroupSnapshot(p, loadCache);
-          if (snapshotResult) {
-            const snapshot = await loadCache.getRefreshGroupSnapshot(p);
-            if (snapshot) {
-              servedWatermarks[p.refreshGroup.id] = watermarkValueFromResult(snapshot.refreshKeyValues[0]);
-            }
-          }
           const loadResult = snapshotResult || await loader.loadPreAggregations();
           const usedPreAggregation = {
             ...loadResult,
@@ -1185,11 +1207,10 @@ export class PreAggregations {
     const values = queryParamsReplacement || queryBody.values;
     if (queryBody.watermarks || hasWatermarkParams(values)) {
       // A group whose snapshot served no table of the query reads its current watermark
-      watermarkValues = await resolveWatermarks(
+      watermarkValues = await this.resolveWatermarks(
         queryBody.watermarks,
         getLoadCacheByDataSource(queryBody.dataSource, preAggregations[0]?.preAggregationsSchema || ''),
-        waitForRenew,
-        QueuePriority.Interactive,
+        queryBody,
         servedWatermarks,
       );
       queryParamsReplacement = replaceWatermarkParams(values, watermarkValues) || null;
@@ -1271,9 +1292,7 @@ export class PreAggregations {
           requestId: queryBody.requestId,
           externalRefresh: this.externalRefresh,
           compilerCacheFn: queryBody.compilerCacheFn,
-          watermarkValues: p.watermarks && await resolveWatermarks(
-            p.watermarks, loadCache, queryBody.cacheMode === 'must-revalidate', QueuePriority.Interactive
-          ),
+          watermarkValues: p.watermarks && await this.resolveWatermarks(p.watermarks, loadCache, queryBody, {}),
         },
       );
 

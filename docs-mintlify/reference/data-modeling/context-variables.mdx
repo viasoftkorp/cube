@@ -833,9 +833,10 @@ refresh keys and build ranges, for example to read a table as of the last
 finished load. It's passed as a query parameter, as a string. It's an error in
 a cube without a `refresh_group`, and in the group's own `watermark`.
 
-A pre-aggregation is built with the watermark its tables are versioned with.
-A query reads the watermark of the tables the refresh group serves it, or the
-group's current watermark when it reads none of them.
+A pre-aggregation is built with the watermark value that triggered its
+rebuild, so its tables hold the data as of that value. A query reads the
+watermark value of the tables the refresh group serves it, or the group's
+current watermark value when it reads none of them.
 
 <CodeGroup>
 

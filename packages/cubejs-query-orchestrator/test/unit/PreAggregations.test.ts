@@ -5,6 +5,7 @@ import {
   TO_PARTITION_RANGE,
   timeSeries,
   QueryDateRange,
+  watermarkParam,
 } from '@cubejs-backend/shared';
 import crypto from 'crypto';
 import type { DownloadTableData, TableStructure } from '@cubejs-backend/base-driver';
@@ -985,6 +986,24 @@ describe('PreAggregations', () => {
     test('fail if rollup doesn\'t already exist', async () => {
       await expect(preAggregations!.loadAllPreAggregationsIfNeeded(basicQuery))
         .rejects.toThrowError(/No pre-aggregation partitions were built yet/);
+    });
+
+    test('reads the watermark the refresh worker cached instead of running its query', async () => {
+      const watermarkQuery: QueryWithParams = ['SELECT max(loaded_at) FROM loads', []];
+      await queryCache!.getCacheDriver().set(
+        queryCache!.refreshKeyCacheKey(watermarkQuery, 'default'),
+        { result: [{ max: 'w1' }], time: Date.now() },
+        600,
+      );
+
+      const { values } = await preAggregations!.loadAllPreAggregationsIfNeeded({
+        values: ['a', watermarkParam('orders.etl')],
+        watermarks: { 'orders.etl': watermarkQuery },
+        requestId: 'watermark',
+      });
+
+      expect(values).toEqual(['a', 'w1']);
+      expect(mockDriver!.executedQueries).not.toContainEqual(expect.stringContaining('loads'));
     });
   });
 

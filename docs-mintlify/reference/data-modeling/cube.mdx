@@ -631,23 +631,25 @@ calculations][ref-time-shift] with a custom calendar.
 ### `refresh_groups`
 
 The `refresh_groups` parameter defines groups of pre-aggregations that queries
-read at a consistent state: when the group's `watermark` changes, a query
-never mixes tables refreshed for its previous and new values. A cube joins a
-group with its [`refresh_group`](#refresh_group) parameter, and a single
+read at a consistent state: when the group's `watermark` changes, a query never
+mixes tables refreshed for its previous and new values. A cube joins a group
+with its [`refresh_group`](#refresh_group) parameter, and a single
 pre-aggregation with its own
-[`refresh_group`](/reference/data-modeling/pre-aggregations#refresh_group);
-cubes and pre-aggregations of any cube in the same data source can join it,
+[`refresh_group`](/reference/data-modeling/pre-aggregations#refresh_group).
+Cubes and pre-aggregations of any cube in the same data source can join it,
 since the group's `watermark` runs in their data source.
 
-Each group has a `name` and a `watermark`: a `sql` query that returns how far
-the source data has got, such as the time of the last finished load, and an
-optional `every` interval for how often it runs, as for a
-[`refresh_key`](#refresh_key). The SQL of the group's cubes can read the
-watermark with [`WATERMARK`][ref-watermark], for example to query a table as of
-that time. A pre-aggregation of the
-group is refreshed when its own refresh key changes, and every partition of
-every pre-aggregation of the group is rebuilt when the group's `watermark`
-changes, including partitions outside an incremental pre-aggregation's
+Each group has a `name` and a `watermark`. The watermark's `sql` returns how far
+the source data has got, such as the time of the last finished load. Its
+optional `every` sets how often that query runs, as an interval such as
+`1 hour` or `30 minute`; CRON expressions and a `timezone` aren't supported
+here. The SQL of the group's cubes can read the watermark with
+[`WATERMARK`][ref-watermark], for example to query a table as of that time.
+
+A pre-aggregation of the group is refreshed when its own refresh key changes,
+and every partition of every pre-aggregation of the group is rebuilt when the
+group's `watermark` changes, including partitions outside an incremental
+pre-aggregation's
 [`update_window`](/reference/data-modeling/pre-aggregations#update_window).
 After each run of the refresh worker, Cube records which tables the group
 serves in the
@@ -757,16 +759,12 @@ cube(`orders`, {
 
 ### `refresh_group`
 
-Puts the cube into a [refresh group](#refresh_groups). Reference a group of
-the same cube by its name, or a group of another cube as
-`cube_name.group_name`. Its `rollup` and `original_sql` pre-aggregations with
+Puts the cube into a [refresh group](#refresh_groups). Reference a group of the
+same cube by its name, or a group of another cube as `cube_name.group_name`.
+Its `rollup` and `original_sql` pre-aggregations with
 [`scheduled_refresh`](/reference/data-modeling/pre-aggregations#scheduled_refresh)
-join the group, and none of its pre-aggregations can join another group.
-[`WATERMARK`][ref-watermark] in the cube's SQL, and in the SQL of its
-pre-aggregations' refresh keys and build ranges, renders as the group's
-watermark: a pre-aggregation is built for the same watermark its tables are
-versioned with, and a query reads the watermark of the tables the group serves
-it, or the group's current watermark when it reads none of them.
+join the group, and none of its pre-aggregations can join another group. Its
+SQL can read the group's watermark with [`WATERMARK`][ref-watermark].
 
 ### `pre_aggregations`
 
