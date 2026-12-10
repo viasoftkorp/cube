@@ -644,10 +644,10 @@ the source data has got, such as the time of the last finished load. Its
 optional `every` sets how often that query runs, as an interval such as `1 hour`
 or `30 minute`; without it, the query runs every 10 seconds, or every 2 minutes
 on Athena, BigQuery, Databricks, Firebolt, Hive, Pinot, Presto, Snowflake and
-Trino. CRON expressions and a `timezone` aren't supported here. The SQL of a cube whose own
-[`refresh_group`](#refresh_group) names the group can read the watermark with
-[`WATERMARK`][ref-watermark], for example to query a table as of that time; a
-cube whose pre-aggregations join the group only through their own
+Trino. CRON expressions and a `timezone` aren't supported here. The SQL of a
+cube whose own [`refresh_group`](#refresh_group) names the group can read the
+watermark with [`WATERMARK`][ref-watermark], for example to query a table as of
+that time; a cube whose pre-aggregations join the group only through their own
 `refresh_group` can't.
 
 A pre-aggregation of the group is refreshed when its own refresh key changes.

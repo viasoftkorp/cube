@@ -1,7 +1,5 @@
 /**
- * `WATERMARK` renders as a query param holding this prefix and the `cube.group` path of the
- * refresh group. The query orchestrator replaces the param with the group's watermark before the
- * query runs.
+ * The query orchestrator replaces a `WATERMARK` param with the group's watermark before the query runs
  */
 export const WATERMARK_PARAM_PREFIX = '__cube_watermark__:';
 

@@ -766,13 +766,12 @@ export class RefreshScheduler {
     } finally {
       // Workers split the partitions but each one checks every partition of a group, so one does it
       if (queryingOptions.workerIndices.includes(0)) {
-        // Also, less often, after a pass that stops to wait for a build: the snapshots don't depend on
-        // how far it got, and a long build elsewhere would hold them back. Checking every partition of
-        // every group after each such pass would delay resuming the build.
         const key = JSON.stringify([context.securityContext, queryingOptions.timezones]);
         const updatedAt = this.refreshGroupSnapshotUpdatedAt.get(key);
         const now = Date.now();
-        if (endReached || updatedAt === undefined || now - updatedAt >= this.refreshGroupSnapshotInterval) {
+        // A pass that stops to wait for a build updates at most once per interval, not to delay the build
+        const snapshotDue = endReached || updatedAt === undefined || now - updatedAt >= this.refreshGroupSnapshotInterval;
+        if (snapshotDue) {
           this.refreshGroupSnapshotUpdatedAt.set(key, now);
           await this.updateRefreshGroupSnapshots(context, compilerApi, queryingOptions, queriesCache);
         }
