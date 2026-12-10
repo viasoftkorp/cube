@@ -176,6 +176,9 @@ export class RefreshScheduler {
   // When each context and set of time zones last updated its snapshots
   protected readonly refreshGroupSnapshotUpdatedAt = new LRUCache<string, number>({ max: 10000 });
 
+  // Snapshot updates build jobs ask for, by security context, time zones and groups
+  protected readonly refreshGroupJobUpdates = new Map<string, { again: boolean, done: Promise<void> }>();
+
   public constructor(
     protected readonly serverCore: CubejsServerCore,
   ) {
@@ -867,6 +870,8 @@ export class RefreshScheduler {
     compilerApi: CompilerApi,
     queryingOptions: ScheduledRefreshQueryingOptions,
     queriesCache: RefreshQueriesCache,
+    // Only these groups, by path; every group when unset
+    refreshGroups?: string[],
   ) {
     const logError = (e: any, refreshGroup?: string) => {
       if (e?.error !== 'Continue wait') {
@@ -880,7 +885,8 @@ export class RefreshScheduler {
     };
 
     try {
-      const grouped = (await compilerApi.scheduledPreAggregations()).filter(p => p.preAggregation.refreshGroup);
+      const grouped = (await compilerApi.scheduledPreAggregations()).filter(p => p.preAggregation.refreshGroup &&
+        (!refreshGroups || refreshGroups.includes(p.preAggregation.refreshGroup)));
       if (!grouped.length) {
         return;
       }
@@ -937,6 +943,46 @@ export class RefreshScheduler {
     } catch (e) {
       logError(e);
     }
+  }
+
+  /**
+   * Records the tables of refresh groups once build jobs of their pre-aggregations finish, for a
+   * deployment that builds through jobs rather than a refresh worker. A call for the same groups
+   * while one runs makes it run once more, and returns once that run ends.
+   */
+  public async updateRefreshGroupSnapshotsAfterJobs(
+    context: RequestContext,
+    timezones: string[],
+    refreshGroups: string[],
+  ): Promise<void> {
+    const key = JSON.stringify([context.securityContext, [...timezones].sort(), [...refreshGroups].sort()]);
+    const running = this.refreshGroupJobUpdates.get(key);
+    if (running) {
+      running.again = true;
+      return running.done;
+    }
+
+    const update = { again: false, done: Promise.resolve() };
+    update.done = (async () => {
+      try {
+        const compilerApi = await this.serverCore.getCompilerApi(context);
+        const concurrency = (await this.getSchedulerConcurrency(this.serverCore, context)) || 1;
+
+        do {
+          update.again = false;
+          await this.updateRefreshGroupSnapshots(context, compilerApi, {
+            concurrency,
+            workerIndices: R.range(0, concurrency),
+            timezones,
+            contextSymbols: { securityContext: context.securityContext },
+          }, {}, refreshGroups);
+        } while (update.again);
+      } finally {
+        this.refreshGroupJobUpdates.delete(key);
+      }
+    })();
+    this.refreshGroupJobUpdates.set(key, update);
+    return update.done;
   }
 
   public async buildPreAggregations(

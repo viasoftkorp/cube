@@ -1452,6 +1452,60 @@ cubes:
     expect((await snapshot())!.preAggregations).toEqual(first);
   });
 
+  test('Build jobs alone record the tables of their refresh group', async () => {
+    process.env.CUBEJS_EXTERNAL_DEFAULT = 'false';
+    const { refreshScheduler, mockDriver, serverCore, compilerApi } = setupScheduler({
+      repository: repositoryWithRefreshGroup,
+      skipAssertSecurityContext: true,
+    });
+    const ctx = { authInfo: {}, securityContext: {}, requestId: 'refresh-group-jobs' };
+    mockDriver.refreshKeyValues = { group_version: 1, daily_version: 1, total_version: 1 };
+
+    const preAggregations = (await serverCore.getOrchestratorApi(ctx)).getQueryOrchestrator().getPreAggregations();
+    const snapshot = async () => {
+      const sqlQuery = await compilerApi.getSql(<NormalizedQuery>{ measures: ['Returns.count'], timezone: 'UTC' });
+      return preAggregations.getRefreshGroupSnapshot(preAggregations.refreshGroupSnapshotKey(sqlQuery.preAggregations[0]));
+    };
+
+    const queryingOptions = {
+      timezones: ['UTC'],
+      preAggregations: [{ id: 'Orders.daily' }, { id: 'Returns.total' }],
+      forceBuildPreAggregations: false,
+    };
+    await refreshScheduler.postBuildJobs(ctx, queryingOptions);
+
+    // Until every partition is built, as a client polling the jobs waits
+    for (let i = 0; ; i++) {
+      const statuses = (await refreshScheduler.getBuildJobsStatus(ctx, queryingOptions)).map(job => job.status);
+      // October to December, and the one table of Returns
+      if (statuses.length === 4 && statuses.every(status => status === 'done')) {
+        break;
+      }
+      if (i === 100) {
+        throw new Error(`Build jobs did not finish: ${statuses}`);
+      }
+      await mockDriver.delay(100);
+    }
+    expect(await snapshot()).toBeNull();
+
+    // Calls while a check runs make it run once more, so a job that finished meanwhile is seen
+    const update = jest.spyOn(refreshScheduler as unknown as { updateRefreshGroupSnapshots: () => Promise<void> }, 'updateRefreshGroupSnapshots');
+    const updateAfterJobs = () => refreshScheduler.updateRefreshGroupSnapshotsAfterJobs(ctx, ['UTC'], ['Orders.etl']);
+    const first = updateAfterJobs();
+    while (!update.mock.calls.length) {
+      await mockDriver.delay(1);
+    }
+    await Promise.all([first, updateAfterJobs(), updateAfterJobs()]);
+    expect(update).toHaveBeenCalledTimes(2);
+
+    const recorded = (await snapshot())!;
+    expect(recorded.refreshKeyValues).toEqual([[{ refresh_key: 1 }]]);
+    expect(R.map(({ partitions }) => partitions.map(p => p.targetTableName).sort(), recorded.preAggregations)).toEqual({
+      'stb_pre_aggregations.orders_daily': mockDriver.tables.filter(t => t.includes('orders_daily')).sort(),
+      'stb_pre_aggregations.returns_total': mockDriver.tables.filter(t => t.includes('returns_total')),
+    });
+  });
+
   test('Manual build', async () => {
     process.env.CUBEJS_EXTERNAL_DEFAULT = 'false';
     process.env.CUBEJS_SCHEDULED_REFRESH_DEFAULT = 'true';

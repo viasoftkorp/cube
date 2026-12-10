@@ -2022,6 +2022,90 @@ describe('API Gateway', () => {
           'job-token',
         );
       });
+
+      // A deployment can build a refresh group through jobs alone, with no refresh worker
+      describe('refresh groups of finished jobs', () => {
+        const groupedCompiler = {
+          ...compiler,
+          preAggregations: async () => ([
+            { id: 'orders_dep.main', cube: 'orders_dep', dataSource: 'dep_ds', preAggregation: { external: false } },
+            {
+              id: 'orders_test.main',
+              cube: 'orders_test',
+              dataSource: 'model_ds',
+              preAggregation: { external: true, refreshGroup: 'orders_test.etl' },
+            },
+          ]),
+        };
+
+        // The status of each job by token: a job whose cached status is final isn't checked again
+        const statuses = async (jobs: Record<string, PreAggJob>, checked: Record<string, string>) => {
+          const apiGateway = Object.create(ApiGateway.prototype);
+          const refreshScheduler = {
+            getCachedBuildJobs: async (_ctx, tokens: string[]) => tokens.map(token => ({ job: jobs[token], token })),
+            updateRefreshGroupSnapshotsAfterJobs: jest.fn(async () => undefined),
+          };
+          apiGateway.refreshScheduler = () => refreshScheduler;
+          apiGateway.getAdapterApi = async () => ({
+            getPreAggregationQueueStates: async () => [],
+            isPartitionExist: async (_request, _external, _dataSource, _schema, _target, _key, token: string) => [
+              true,
+              checked[token],
+            ],
+          });
+          apiGateway.getCompilerApi = async () => groupedCompiler;
+
+          const response = await (apiGateway as any).preAggregationsJobsGET(
+            {},
+            { requestId: 'request-id' },
+            Object.keys(jobs),
+          );
+          return { response, update: refreshScheduler.updateRefreshGroupSnapshotsAfterJobs };
+        };
+
+        test('are recorded once every job of the request has finished', async () => {
+          const { update } = await statuses({
+            built: jobFor({ status: 'done' }),
+            building: jobFor({ status: 'posted', timezone: 'America/Los_Angeles' }),
+            other: jobFor({ status: 'posted', preagg: 'orders_dep.main' }),
+          }, { building: 'done', other: 'done' });
+
+          expect(update).toHaveBeenCalledTimes(1);
+          expect(update).toHaveBeenCalledWith(
+            expect.anything(),
+            ['UTC', 'America/Los_Angeles'],
+            ['orders_test.etl'],
+          );
+        });
+
+        test('are recorded when the last job to finish failed', async () => {
+          const { update } = await statuses({
+            built: jobFor({ status: 'done' }),
+            failed: jobFor({ status: 'posted' }),
+          }, { failed: 'failure: error' });
+
+          expect(update).toHaveBeenCalledWith(expect.anything(), ['UTC'], ['orders_test.etl']);
+        });
+
+        test('are not recorded while a job runs or when no job has just finished', async () => {
+          const running = await statuses({
+            built: jobFor({ status: 'posted' }),
+            building: jobFor({ status: 'posted' }),
+          }, { built: 'done', building: 'missing_partition' });
+          expect(running.update).not.toHaveBeenCalled();
+
+          const polledAgain = await statuses({
+            built: jobFor({ status: 'done' }),
+            failed: jobFor({ status: 'failure: error' }),
+          }, {});
+          expect(polledAgain.update).not.toHaveBeenCalled();
+
+          const ungrouped = await statuses({
+            other: jobFor({ status: 'posted', preagg: 'orders_dep.main' }),
+          }, { other: 'done' });
+          expect(ungrouped.update).not.toHaveBeenCalled();
+        });
+      });
     });
 
     describe('extendContext', () => {

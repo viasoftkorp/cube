@@ -294,6 +294,10 @@ type PreparedCheckAuthFn = (ctx: any, authorization?: string) => Promise<{
   securityContext: any;
 }>;
 
+/** A status a job doesn't leave */
+const isFinishedJobStatus = (status: string) => status === 'done' || status.indexOf('failure') === 0 ||
+  status === 'not_found' || status === 'pre_agg_not_found';
+
 class ApiGateway {
   protected readonly refreshScheduler: any;
 
@@ -1409,6 +1413,10 @@ class ApiGateway {
       return ctx;
     };
 
+    // Jobs this request found finished, rather than read back as such
+    let finishedNow = false;
+    const doneJobs: { ctx: RequestContext, job: PreAggJob }[] = [];
+
     const response: PreAggJobStatusItem[] = await Promise.all(
       jobs.map(async ({ job, token }) => {
         if (!job) {
@@ -1435,6 +1443,9 @@ class ApiGateway {
           job.status.indexOf('done') === 0 ||
           job.status.indexOf('failure') === 0
         ) {
+          if (job.status === 'done') {
+            doneJobs.push({ ctx, job });
+          }
           // returning from the cache
           return {
             token,
@@ -1467,6 +1478,12 @@ class ApiGateway {
               dataSource,
               token,
             );
+            if (s === 'done' || s.indexOf('failure') === 0) {
+              finishedNow = true;
+            }
+            if (s === 'done') {
+              doneJobs.push({ ctx, job });
+            }
 
             return {
               token,
@@ -1479,6 +1496,10 @@ class ApiGateway {
       })
     );
 
+    if (finishedNow && response.every(({ status }) => isFinishedJobStatus(status))) {
+      await this.updateRefreshGroupsOfJobs(doneJobs);
+    }
+
     if (resType === 'object') {
       return response.reduce(
         (prev, current) => ({
@@ -1490,6 +1511,41 @@ class ApiGateway {
     }
 
     return response;
+  }
+
+  /**
+   * Records the tables of the refresh groups of finished jobs' pre-aggregations, as a refresh
+   * worker does after each pass: a deployment can build them through jobs alone.
+   */
+  protected async updateRefreshGroupsOfJobs(doneJobs: { ctx: RequestContext, job: PreAggJob }[]) {
+    const byContext = new Map<string, { ctx: RequestContext, jobs: PreAggJob[] }>();
+
+    for (const { ctx, job } of doneJobs) {
+      const key = JSON.stringify(job.context.securityContext);
+      byContext.set(key, { ctx, jobs: (byContext.get(key)?.jobs || []).concat([job]) });
+    }
+
+    await Promise.all([...byContext.values()].map(async ({ ctx, jobs }) => {
+      try {
+        const compiler = await this.getCompilerApi(ctx);
+        const refreshGroupById = new Map((await compiler.preAggregations())
+          .filter(p => p.preAggregation.refreshGroup)
+          .map(p => [p.id, p.preAggregation.refreshGroup]));
+        const grouped = jobs.filter(job => refreshGroupById.has(job.preagg));
+        if (grouped.length) {
+          await this.refreshScheduler().updateRefreshGroupSnapshotsAfterJobs(
+            ctx,
+            R.uniq(grouped.map(job => job.timezone)),
+            R.uniq(grouped.map(job => refreshGroupById.get(job.preagg))),
+          );
+        }
+      } catch (e: any) {
+        this.log({
+          type: 'Refresh Group Snapshot Error',
+          error: e.stack || e.toString(),
+        }, ctx);
+      }
+    }));
   }
 
   /**

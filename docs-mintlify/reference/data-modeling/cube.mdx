@@ -665,7 +665,9 @@ Any other partition is current for the new value as it is. After each run of
 the refresh worker, Cube records which tables the group serves in the
 [cache and queue store](/docs/pre-aggregations/cube-store-architecture#cache-and-queue-store)
 (a run that ends while a build is still in progress records them at most once
-a minute):
+a minute). Builds through the
+[Orchestration API](/reference/orchestration-api) record them too, once a
+request for the status of their jobs finds every job it asks about finished:
 
 - When every partition of every pre-aggregation of the group is current for
   the same value of the group's `watermark`, queries switch to all of these
