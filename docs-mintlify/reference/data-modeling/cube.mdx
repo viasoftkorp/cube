@@ -641,10 +641,13 @@ since the group's `watermark` runs in their data source.
 
 Each group has a `name` and a `watermark`. The watermark's `sql` returns how far
 the source data has got, such as the time of the last finished load. Its
-optional `every` sets how often that query runs, as an interval such as
-`1 hour` or `30 minute`; without it, the query runs every 10 seconds. CRON
-expressions and a `timezone` aren't supported here. The SQL of the group's cubes can read the watermark with
-[`WATERMARK`][ref-watermark], for example to query a table as of that time.
+optional `every` sets how often that query runs, as an interval such as `1 hour`
+or `30 minute`; without it, the query runs every 10 seconds. CRON expressions
+and a `timezone` aren't supported here. The SQL of a cube whose own
+[`refresh_group`](#refresh_group) names the group can read the watermark with
+[`WATERMARK`][ref-watermark], for example to query a table as of that time; a
+cube whose pre-aggregations join the group only through their own
+`refresh_group` can't.
 
 A pre-aggregation of the group is refreshed when its own refresh key changes,
 and every partition of every pre-aggregation of the group is rebuilt when the
@@ -680,14 +683,13 @@ record expires: it lasts for
 after the last refresh worker run that checked the whole group without an
 error.
 
-Rows of a partition that isn't among the group's recorded tables are left out
-of query results, with no error: a query over only such partitions returns no
-rows, and a query that also covers recorded partitions returns only their rows.
-This happens to a partition added since the group's tables were last recorded,
-such as a new day or month, until a refresh worker run builds it for the
-group's recorded `watermark`. Once the group's `watermark` has
-changed, a new partition is served only after the whole group is refreshed for
-the new value.
+Rows of a partition that isn't among the group's recorded tables are left out of
+query results, with no error: a query over only such partitions returns no rows,
+and a query that also covers recorded partitions returns only their rows. This
+happens to a partition added since the group's tables were last recorded, such
+as a new day or month, until a refresh worker run builds it for the group's
+recorded `watermark`. Once the group's `watermark` has changed, a new partition
+is served only after the whole group is refreshed for the new value.
 
 Cube records one set of tables per group, time zone,
 [`pre_aggregations_schema`](/reference/configuration/config#pre_aggregations_schema)

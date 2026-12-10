@@ -395,8 +395,9 @@ export class CubeEvaluator extends CubeSymbols {
     }
 
     // A group can be defined in any cube, so references resolve once every cube is prepared
-    for (const cube of validCubes) {
-      this.prepareRefreshGroupReferences(cube, errorReporter);
+    // A cube that failed to prepare already has its error, and its groups resolve to nothing
+    for (const cube of validCubes.filter(c => this.evaluatedCubes[c.name])) {
+      this.prepareRefreshGroupReferences(cube, errorReporter.forFile(cube.fileName));
     }
 
     if (this.options.internStrings) {
@@ -1225,7 +1226,9 @@ export class CubeEvaluator extends CubeSymbols {
     const cubeGroup = cube.refreshGroup && this.refreshGroupPath(cube.name, cube.refreshGroup);
     if (cubeGroup) {
       if (!this.refreshGroupByPath(cubeGroup)) {
-        errorReporter.error(`Cube '${cube.name}' references refresh group '${cubeGroup}', which is not defined`);
+        if (!this.refreshGroupCubeFailed(cubeGroup)) {
+          errorReporter.error(`Cube '${cube.name}' references refresh group '${cubeGroup}', which is not defined`);
+        }
       } else if ((cube.dataSource || 'default') !== this.cubeDataSource(this.refreshGroupByPath(cubeGroup)!.cube)) {
         // The watermark query runs alongside the cube's queries
         errorReporter.error(`Cube '${cube.name}' references refresh group '${cubeGroup}' of another data source`);
@@ -1265,7 +1268,9 @@ export class CubeEvaluator extends CubeSymbols {
           'the refresh worker records which tables a refresh group serves'
         );
       } else if (!this.refreshGroupByPath(path)) {
-        errorReporter.error(`Pre-aggregation '${preAggregationId}' references refresh group '${path}', which is not defined`);
+        if (!this.refreshGroupCubeFailed(path)) {
+          errorReporter.error(`Pre-aggregation '${preAggregationId}' references refresh group '${path}', which is not defined`);
+        }
       } else if ((cube.dataSource || 'default') !== this.cubeDataSource(this.refreshGroupByPath(path)!.cube)) {
         // The group's refresh key runs as one of the pre-aggregation's own
         errorReporter.error(
@@ -1315,6 +1320,15 @@ export class CubeEvaluator extends CubeSymbols {
    */
   public cubeRefreshGroupId(cubeName: string): string | undefined {
     return this.cubeRefreshGroups[cubeName];
+  }
+
+  /**
+   * Whether the cube that would define the group exists but failed to compile: its own error
+   * covers the references to its groups.
+   */
+  protected refreshGroupCubeFailed(path: string): boolean {
+    const cubeName = path.substring(0, path.lastIndexOf('.'));
+    return !this.evaluatedCubes[cubeName] && this.cubeList.some(cube => cube.name === cubeName);
   }
 
   public refreshGroupByPath(path: string): (RefreshGroupDefinition & { cube: string, id: string }) | undefined {

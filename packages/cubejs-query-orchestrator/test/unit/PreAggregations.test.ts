@@ -10,7 +10,7 @@ import {
 import crypto from 'crypto';
 import type { DownloadTableData, TableStructure } from '@cubejs-backend/base-driver';
 
-import { PreAggregationLoadCache, PreAggregationLoader, PreAggregationPartitionRangeLoader, PreAggregations, QueryCache, QueryCacheOptions, LocalCacheDriver, version, type DriverFactory, type LambdaQuery, type LoadPreAggregationResult, type RefreshGroupSnapshot, type VersionEntriesObj, getStructureVersion, type PreAggregationDescription, type PreAggregationsOptions, type PreAggregationTableToTempTable, type QueryBody, type QueryWithParams, type PreAggsPartitionRangeLoaderOpts, type PreAggregationLoaderOptions, type RefreshClient, type WatermarkQueries, type WatermarkValues } from '../../src';
+import { PreAggregationLoadCache, PreAggregationLoader, PreAggregationPartitionRangeLoader, PreAggregations, QueryCache, QueryCacheOptions, LocalCacheDriver, version, type DriverFactory, type LambdaQuery, type LoadPreAggregationResult, type RefreshGroupSnapshot, type VersionEntriesObj, getStructureVersion, type PreAggregationDescription, type PreAggregationsOptions, type PreAggregationTableToTempTable, type QueryBody, type QueryWithParams, type PreAggsPartitionRangeLoaderOpts, type PreAggregationLoaderOptions, type RefreshClient, type WatermarkQueries, type WatermarkValues, watermarkValueFromResult } from '../../src';
 import { evaluateLocalRefreshKey } from '../../src/orchestrator/utils';
 import { asDriver, partialMock, unusedDriverFactory } from './mocks';
 
@@ -990,11 +990,14 @@ describe('PreAggregations', () => {
 
     test('reads the watermark the refresh worker cached instead of running its query', async () => {
       const watermarkQuery: QueryWithParams = ['SELECT max(loaded_at) FROM loads', []];
-      await queryCache!.getCacheDriver().set(
-        queryCache!.refreshKeyCacheKey(watermarkQuery, 'default'),
-        { result: [{ max: 'w1' }], time: Date.now() },
-        600,
-      );
+      // The refresh worker runs the watermark query and caches its result
+      const worker = new PreAggregations('TEST', mockDriverFactory!, () => undefined, queryCache!, {
+        queueOptions: async () => ({ executionTimeout: 1, concurrency: 2 }),
+      });
+      const workerResult = await new PreAggregationLoadCache(mockDriverFactory!, queryCache!, worker, { dataSource: 'default' })
+        .keyQueryResult(watermarkQuery, true, 0);
+      expect(mockDriver!.executedQueries).toEqual([watermarkQuery[0]]);
+      mockDriver!.executedQueries = [];
 
       const { values } = await preAggregations!.loadAllPreAggregationsIfNeeded({
         values: ['a', watermarkParam('orders.etl')],
@@ -1002,8 +1005,8 @@ describe('PreAggregations', () => {
         requestId: 'watermark',
       });
 
-      expect(values).toEqual(['a', 'w1']);
-      expect(mockDriver!.executedQueries).not.toContainEqual(expect.stringContaining('loads'));
+      expect(values).toEqual(['a', watermarkValueFromResult(workerResult)]);
+      expect(mockDriver!.executedQueries).toEqual([]);
     });
   });
 
@@ -2357,7 +2360,7 @@ describe('PreAggregations', () => {
           : null
       ));
       const loadedSql: QueryWithParams[] = [];
-      const load = jest.spyOn(PreAggregationPartitionRangeLoader.prototype, 'loadPreAggregations').mockImplementation(function (this: { preAggregation: PreAggregationDescription }) {
+      const load = jest.spyOn(PreAggregationPartitionRangeLoader.prototype, 'loadPreAggregations').mockImplementation(function loadPreAggregations(this: { preAggregation: PreAggregationDescription }) {
         loadedSql.push(this.preAggregation.loadSql);
         return Promise.resolve({ targetTableName: 'loaded', refreshKeyValues: [], lastUpdatedAt: 1, buildRangeEnd: '' });
       });

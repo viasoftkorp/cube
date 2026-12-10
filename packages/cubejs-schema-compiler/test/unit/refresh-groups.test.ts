@@ -304,6 +304,39 @@ cubes:
 
       expect(query.buildSqlAndParams()[1]).toEqual(['__cube_watermark__:orders.etl']);
     });
+
+    it('is an error in the source data a rollup lambda unions', async () => {
+      const compilers = prepareCompiler({
+        fileName: 'main.js',
+        content: `
+          cube('orders', {
+            sql: \`SELECT * FROM orders FOR TIMESTAMP AS OF \${WATERMARK}\`,
+            refreshGroup: 'etl',
+            refreshGroups: [{ name: 'etl', watermark: { sql: 'SELECT MAX(loaded_at) FROM etl_runs' } }],
+            measures: { count: { type: 'count' } },
+            dimensions: { createdAt: { sql: 'created_at', type: 'time' } },
+            preAggregations: {
+              lambda: { type: 'rollupLambda', unionWithSourceData: true, rollups: [CUBE.daily] },
+              daily: {
+                measures: [CUBE.count],
+                timeDimension: CUBE.createdAt,
+                granularity: 'day',
+                partitionGranularity: 'month',
+              },
+            },
+          });
+        `,
+      });
+      await compilers.compiler.compile();
+
+      const query = compilers.createQuery(PostgresQuery, {
+        measures: ['orders.count'],
+        timeDimensions: [{ dimension: 'orders.createdAt', granularity: 'day', dateRange: ['2024-01-01', '2024-01-31'] }],
+        timezone: 'UTC',
+      });
+
+      expect(() => query.buildLambdaQuery()).toThrow(/unions source data of a cube that uses WATERMARK/);
+    });
   });
 
   it('rejects a pre-aggregation in another group than its cube', async () => {
@@ -323,6 +356,21 @@ cubes:
     refresh_groups:`));
 
     await expect(compiler.compile()).rejects.toThrow(/Cube 'orders' references refresh group 'orders.missing', which is not defined/);
+  });
+
+  it('reports no follow-on error for a group of a cube that failed to compile', async () => {
+    const { compiler } = prepareYamlCompiler(`${ordersYaml('etl').replace('        type: count', '        type: not_a_type')}
+  - name: returns
+    sql_table: returns
+    refresh_group: orders.etl
+    measures:
+      - name: count
+        type: count
+`);
+
+    const error = await compiler.compile().then(() => null, (e: Error) => e);
+    expect(error?.message).toMatch(/measures.count.type = notAType/);
+    expect(error?.message).not.toMatch(/which is not defined/);
   });
 
   it('rejects a reference to a group that is not defined', async () => {

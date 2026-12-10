@@ -1375,6 +1375,13 @@ export class BaseQuery {
         }
       );
       const sqlAndParams = lambdaQuery.buildSqlAndParams();
+      // The live tail reads the newest source data, so it has no refresh group state to read as of
+      if (sqlAndParams[1].some(param => watermarkParamGroup(param))) {
+        throw new UserError(
+          `Rollup lambda '${this.preAggregations.preAggregationId(preAggForQuery)}' unions source data ` +
+          'of a cube that uses WATERMARK, which the live source query can\'t read: remove union_with_source_data'
+        );
+      }
       const cacheKeyQueries = this.evaluateSymbolSqlWithContext(
         () => this.cacheKeyQueries(),
         { preAggregationQuery: true }
