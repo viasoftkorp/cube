@@ -844,8 +844,8 @@ it. A query that reads none of them, such as one on the cube's `sql` alone,
 reads the last value every pre-aggregation of the group was built for, from the
 group's record (see
 [`refresh_groups`](/reference/data-modeling/cube#refresh_groups)). Until the
-group finishes its first refresh, and after a change to its SQL until it
-finishes a refresh again, it reads the group's current watermark value.
+group finishes its first refresh, and after a change that starts the group anew
+until it finishes a refresh again, it reads the group's current watermark value.
 
 <CodeGroup>
 
