@@ -1020,7 +1020,7 @@ Object {
           },
           "watermark": Object {
             "additionalProperties": false,
-            "description": "Until every pre-aggregation of the group is refreshed for a new watermark, queries keep reading the tables of the previous one",
+            "description": "Until every pre-aggregation of the group is current for a new watermark, queries keep reading the tables of the previous one",
             "properties": Object {
               "every": Object {
                 "description": "How often the watermark query runs",
