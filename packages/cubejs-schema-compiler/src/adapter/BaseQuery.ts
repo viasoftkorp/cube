@@ -5722,7 +5722,16 @@ export class BaseQuery {
    */
   public refreshGroupVersion(groupPath: string): string {
     return this.cacheValue(
-      ['refreshGroupVersion', groupPath, this.options.timezone],
+      // Kept for the compiled model, so keyed by every option the group's SQL renders differently
+      // with: a model shared by tenants renders each one's security context and schema
+      ['refreshGroupVersion', groupPath, JSON.stringify([
+        this.options.timezone,
+        this.options.contextSymbols,
+        this.options.preAggregationsSchema,
+        this.options.cubeStorePreAggregationsSchema,
+        this.options.useOriginalSqlPreAggregationsInPreAggregation,
+        this.options.localRefreshKey,
+      ])],
       () => {
         const group = this.cubeEvaluator.refreshGroupByPath(groupPath);
         if (!group) {

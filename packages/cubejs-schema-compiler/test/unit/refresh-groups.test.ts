@@ -183,6 +183,44 @@ cubes:
       expect(await versions(watermarkYaml.replace('FROM etl_runs', 'FROM etl_loads'))).not.toEqual(version);
     });
 
+    it('versions the group per tenant whose security context renders its SQL, in any order', async () => {
+      const compilers = prepareCompiler({
+        fileName: 'main.js',
+        content: `
+          cube('orders', {
+            sql: \`SELECT * FROM orders WHERE tenant_id = \${SECURITY_CONTEXT.tenantId}\`,
+            refreshGroup: 'etl',
+            refreshGroups: [{ name: 'etl', watermark: { sql: 'SELECT MAX(loaded_at) FROM etl_runs' } }],
+            measures: { count: { type: 'count' } },
+            dimensions: { createdAt: { sql: 'created_at', type: 'time' } },
+            preAggregations: {
+              daily: { measures: [CUBE.count], timeDimension: CUBE.createdAt, granularity: 'day' },
+            },
+          });
+        `,
+      });
+      await compilers.compiler.compile();
+      // A refresh worker's query for the rollup, and an API query that reads WATERMARK of no table
+      const versionOf = (tenantId: string, served: boolean) => {
+        const options = { contextSymbols: { securityContext: { tenantId } }, timezone: 'UTC' };
+        if (served) {
+          const query = compilers.createQuery(PostgresQuery, {
+            ...options, measures: ['orders.count'], timeDimensions: [{ dimension: 'orders.createdAt', granularity: 'day' }],
+          });
+          return query.preAggregations!.preAggregationsDescription()[0].refreshGroup.version;
+        }
+        return compilers.createQuery(PostgresQuery, { ...options, measures: ['orders.count'] })
+          .refreshGroupVersion('orders.etl');
+      };
+
+      // The worker gets to tenant b first, the API to tenant a
+      const b = versionOf('b', true);
+      const a = versionOf('a', false);
+      expect(a).not.toEqual(b);
+      expect(versionOf('a', true)).toEqual(a);
+      expect(versionOf('b', false)).toEqual(b);
+    });
+
     it('renders in the SQL and refresh keys of a pre-aggregation, which is in the cube\'s group', async () => {
       const compilers = prepareYamlCompiler(watermarkYaml);
       await compilers.compiler.compile();
