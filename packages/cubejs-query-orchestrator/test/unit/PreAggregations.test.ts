@@ -1008,6 +1008,46 @@ describe('PreAggregations', () => {
       expect(values).toEqual(['a', watermarkValueFromResult(workerResult)]);
       expect(mockDriver!.executedQueries).toEqual([]);
     });
+
+    test('finds a cached build range that reads WATERMARK only with the cached watermark', async () => {
+      const watermarkQuery: QueryWithParams = ['SELECT max(loaded_at) FROM loads', []];
+      const description = mockPreAggregation({
+        preAggregationStartEndQueries: [
+          ['SELECT MIN(ts) FROM orders FOR TIMESTAMP AS OF $1', [watermarkParam('orders.etl')], {}],
+          ['SELECT MAX(ts) FROM orders FOR TIMESTAMP AS OF $1', [watermarkParam('orders.etl')], {}],
+        ],
+        watermarks: { 'orders.etl': watermarkQuery },
+      }) as PreAggregationDescription;
+      const checkCached = async () => (await preAggregations!.checkPartitionsBuildRangeCache({
+        preAggregations: [description],
+      }))[0].isCached;
+
+      // No cached watermark: the range can't be known to be cached
+      expect(await checkCached()).toBe(false);
+
+      const worker = new PreAggregations('TEST', mockDriverFactory!, () => undefined, queryCache!, {
+        queueOptions: async () => ({ executionTimeout: 1, concurrency: 2 }),
+      });
+      const workerLoadCache = new PreAggregationLoadCache(mockDriverFactory!, queryCache!, worker, { dataSource: 'default' });
+      const watermarkValues = { 'orders.etl': watermarkValueFromResult(await workerLoadCache.keyQueryResult(watermarkQuery, true, 0)) };
+      // The watermark alone isn't enough while the range queries aren't cached
+      expect(await checkCached()).toBe(false);
+
+      // The refresh worker caches the range queries with the watermark it ran with
+      const loader = new TestPartitionRangeLoader(
+        mockDriverFactory!,
+        () => undefined,
+        queryCache!,
+        worker,
+        description,
+        [],
+        workerLoadCache,
+        { watermarkValues, maxPartitions: 100, maxSourceRowLimit: 100 },
+      );
+      await Promise.all(description.preAggregationStartEndQueries.map(q => loader.loadRangeQuery(q)));
+
+      expect(await checkCached()).toBe(true);
+    });
   });
 
   describe('loadAllPreAggregationsIfNeeded with external rollup and externalRefresh true', () => {
@@ -2472,6 +2512,44 @@ describe('PreAggregations', () => {
       } finally {
         loadAll.mockRestore();
       }
+    });
+
+    test('a query no snapshot table serves reads the watermark its group last finished a refresh with', async () => {
+      const watermarkQuery: QueryWithParams = ['SELECT max(loaded_at) FROM loads', []];
+      const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [watermarkQuery] } });
+      const finished = [{ max: '2024-02-01T00:00:00.000Z' }];
+      const query = () => preAggregations.loadAllPreAggregationsIfNeeded({
+        values: [watermarkParam('orders.etl')],
+        watermarks: { 'orders.etl': watermarkQuery },
+        requestId: 'cube-sql',
+      });
+
+      // Until the group finishes a refresh, the query reads its current watermark
+      const current = await query();
+      expect(mockDriver!.executedQueries).toEqual([watermarkQuery[0]]);
+      mockDriver!.executedQueries = [];
+
+      const loadAll = jest.spyOn(preAggregations, 'loadAllPreAggregationsIfNeeded').mockImplementation(async ({ preAggregations: list }) => ({
+        preAggregationsTablesToTempTables: list.map(p => [p.tableName, {
+          targetTableName: `${p.tableName}_c_s_1`,
+          refreshKeyValues: [finished],
+          lastUpdatedAt: 1,
+          buildRangeEnd: '2024-01-28T23:59:59.999',
+          versionStatus: 'done',
+        }]),
+        values: null,
+      }));
+
+      try {
+        await preAggregations.updateRefreshGroupSnapshot([{ preAggregation: daily, partitions: [daily] }], 'finished');
+      } finally {
+        loadAll.mockRestore();
+      }
+
+      const { values } = await query();
+      expect(values).toEqual([watermarkValueFromResult(finished)]);
+      expect(values).not.toEqual(current.values);
+      expect(mockDriver!.executedQueries).toEqual([]);
     });
 
     test('keeps a snapshot another worker wrote while the partitions were checked', async () => {

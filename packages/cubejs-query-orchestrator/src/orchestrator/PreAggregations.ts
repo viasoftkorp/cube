@@ -536,6 +536,23 @@ export class PreAggregations {
     );
   }
 
+  protected refreshGroupWatermarkKey(groupId: string): string {
+    return this.queryCache.getKey('SQL_PRE_AGGREGATIONS_REFRESH_GROUP_WATERMARK', encodeURIComponent(groupId));
+  }
+
+  /**
+   * The watermark each group last finished a refresh with: every table of one of its snapshots
+   * built for it. `undefined` for a group that hasn't finished one yet.
+   */
+  public async refreshGroupWatermarks(groupIds: string[]): Promise<WatermarkValues> {
+    const cacheDriver = this.queryCache.getCacheDriver();
+    const entries = await Promise.all(groupIds.map(async groupId => [
+      groupId,
+      await cacheDriver.get<{ value: string | null }>(this.refreshGroupWatermarkKey(groupId)),
+    ] as const));
+    return Object.fromEntries(entries.filter(([, entry]) => entry).map(([groupId, entry]) => [groupId, entry!.value]));
+  }
+
   public async getRefreshGroupSnapshot(key: string): Promise<RefreshGroupSnapshot | null> {
     return await this.queryCache.getCacheDriver().get(key) || null;
   }
@@ -699,6 +716,16 @@ export class PreAggregations {
       if (snapshot) {
         // Written even when unchanged, as it expires once the scheduler stops writing it
         await this.setRefreshGroupSnapshot(key, snapshot);
+      }
+
+      // The group's watermark key comes first. Recorded when a snapshot moves on to a refresh
+      // every one of its tables finished, for queries that no snapshot table serves.
+      if (complete && (!existing || !R.equals(existing.refreshKeyValues, refreshKeyValues))) {
+        await this.queryCache.getCacheDriver().set(
+          this.refreshGroupWatermarkKey(first.refreshGroup.id),
+          { value: watermarkValueFromResult(refreshKeyValues![0]) },
+          this.touchTablePersistTime,
+        );
       }
 
       result = snapshot;
@@ -1210,12 +1237,17 @@ export class PreAggregations {
     let watermarkValues: WatermarkValues | undefined;
     const values = queryParamsReplacement || queryBody.values;
     if (queryBody.watermarks || hasWatermarkParams(values)) {
-      // A group whose snapshot served no table of the query reads its current watermark
+      // A group whose snapshot served no table of the query reads the watermark it last finished a
+      // refresh with, and its current one only until it has finished one. Builds read the current one.
+      const forBuild = queryBody.scheduledRefresh || queryBody.isJob || queryBody.forceBuildPreAggregations;
+      const finished = forBuild ? {} : await this.refreshGroupWatermarks(
+        Object.keys(queryBody.watermarks || {}).filter(groupId => !(groupId in servedWatermarks)),
+      );
       watermarkValues = await this.resolveWatermarks(
         queryBody.watermarks,
         getLoadCacheByDataSource(queryBody.dataSource, preAggregations[0]?.preAggregationsSchema || ''),
         queryBody,
-        servedWatermarks,
+        { ...finished, ...servedWatermarks },
       );
       queryParamsReplacement = replaceWatermarkParams(values, watermarkValues) || null;
     }
@@ -1231,21 +1263,43 @@ export class PreAggregations {
    * Determines whether range queries for the preAggregations from the
    * queryBody were cached or not.
    */
+  /**
+   * The watermarks the refresh worker cached, without running their queries: `undefined` when one
+   * isn't cached yet.
+   */
+  protected async cachedWatermarks(queries: WatermarkQueries, dataSource: string): Promise<WatermarkValues | undefined> {
+    const values: WatermarkValues = {};
+
+    for (const [groupId, query] of Object.entries(queries)) {
+      const entry = await this.queryCache.getCacheDriver().get<{ result: unknown }>(this.queryCache.refreshKeyCacheKey(query, dataSource));
+      if (!entry) {
+        return undefined;
+      }
+      values[groupId] = watermarkValueFromResult(entry.result);
+    }
+    return values;
+  }
+
   public async checkPartitionsBuildRangeCache(queryBody: QueryBody) {
     const preAggregations = queryBody.preAggregations || [];
     return Promise.all(
       preAggregations.map(async (preAggregation) => {
         const { preAggregationStartEndQueries } = preAggregation;
+        // A range query that reads WATERMARK is cached with the watermark it ran with
+        const watermarkValues = preAggregation.partitionGranularity && preAggregation.watermarks
+          ? await this.cachedWatermarks(preAggregation.watermarks, preAggregation.dataSource || 'default')
+          : {};
         const isCached = preAggregation.partitionGranularity
-          ? (
+          ? !!watermarkValues && (
             await Promise.all(
-              preAggregationStartEndQueries.map(([query, values]) => (
-                this.queryCache.resultFromCacheIfExists({
+              preAggregationStartEndQueries.map(rangeQuery => {
+                const [query, values] = replaceWatermarksInQuery(rangeQuery, watermarkValues);
+                return this.queryCache.resultFromCacheIfExists({
                   query,
                   values,
                   invalidate: QueryCache.buildRangeInvalidateKey(preAggregation),
-                })
-              ))
+                });
+              })
             )
           ).every((res) => res?.data)
           : true;

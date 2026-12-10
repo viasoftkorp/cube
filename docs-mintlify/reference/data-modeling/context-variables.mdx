@@ -840,7 +840,10 @@ group's own `watermark`, and in the source data a `rollup_lambda` with
 A pre-aggregation is built with the group's watermark value at the time of the
 build, which its table's version records, so its tables hold the data as of that
 value. A query reads the watermark value of the tables the refresh group serves
-it, or the group's current watermark value when it reads none of them.
+it. A query that reads none of them, such as one on the cube's `sql` alone,
+reads the value the group last finished a refresh with: once every
+pre-aggregation of the group is built for it. Until the group finishes its first
+refresh, it reads the group's current watermark value.
 
 <CodeGroup>
 
