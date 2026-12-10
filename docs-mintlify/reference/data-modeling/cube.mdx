@@ -675,9 +675,11 @@ group is refreshed for the same value, queries keep reading the tables recorded
 for an older value.
 
 Until the group has been fully refreshed once, queries read the latest tables
-of each of its pre-aggregations as usual. After you change a pre-aggregation's
-definition, queries read that pre-aggregation's latest tables until all of its
-partitions are rebuilt. Queries also read the latest tables once the group's
+of each of its pre-aggregations as usual, and `WATERMARK` reads the group's
+current `watermark`. A change to the SQL of any pre-aggregation of the group or
+of its `watermark` starts the group anew: its previous record is no longer read,
+so queries read the latest tables again until the whole group is refreshed.
+Queries also read the latest tables once the group's
 record expires: it lasts for
 [`CUBEJS_TOUCH_PRE_AGG_TIMEOUT`](/reference/configuration/environment-variables#cubejs_touch_pre_agg_timeout)
 after the last refresh worker run that checked the whole group without an
@@ -691,7 +693,8 @@ as a new day or month, until a refresh worker run builds it for the group's
 recorded `watermark`. Once the group's `watermark` has changed, a new partition
 is served only after the whole group is refreshed for the new value.
 
-Cube records one set of tables per group, time zone,
+Cube records one set of tables per group, version of the group's SQL, time
+zone,
 [`pre_aggregations_schema`](/reference/configuration/config#pre_aggregations_schema)
 and pre-aggregation orchestrator id (see
 [`context_to_pre_aggregation_orchestrator_id`](/reference/configuration/config#context_to_pre_aggregation_orchestrator_id)

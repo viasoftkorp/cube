@@ -1,6 +1,6 @@
 import R from 'ramda';
 import crypto from 'crypto';
-import { getEnv, LoggerFn } from '@cubejs-backend/shared';
+import { getEnv, LoggerFn, WatermarkScope } from '@cubejs-backend/shared';
 
 import { BaseDriver, CreateTableIndex, InlineTable, QueuePriority, TableColumn, } from '@cubejs-backend/base-driver';
 import type { QueryKeyHash, TableQueryResult } from '@cubejs-backend/base-driver';
@@ -243,6 +243,8 @@ export type RefreshGroupDescription = {
   id: string;
   /** The group's refresh keys, the last of the pre-aggregation's `invalidateKeyQueries` */
   invalidateKeyQueries: QueryWithParams[];
+  /** Of the SQL of the group's pre-aggregations and its watermark: snapshots are kept per version */
+  version?: string;
 };
 
 export type RefreshGroupSnapshotPartition = {
@@ -532,25 +534,27 @@ export class PreAggregations {
     const { refreshGroup, timezone, preAggregationsSchema, sourcePreAggregationsSchema } = preAggregation;
     return this.queryCache.getKey(
       'SQL_PRE_AGGREGATIONS_REFRESH_GROUP',
-      encodeURIComponent(`${refreshGroup.id}_${timezone || 'UTC'}_${sourcePreAggregationsSchema || preAggregationsSchema}`)
+      encodeURIComponent(`${refreshGroup.id}_${timezone || 'UTC'}_${sourcePreAggregationsSchema || preAggregationsSchema}_${refreshGroup.version || ''}`)
     );
   }
 
-  protected refreshGroupWatermarkKey(groupId: string): string {
-    return this.queryCache.getKey('SQL_PRE_AGGREGATIONS_REFRESH_GROUP_WATERMARK', encodeURIComponent(groupId));
-  }
-
   /**
-   * The watermark each group last finished a refresh with: every table of one of its snapshots
-   * built for it. `undefined` for a group that hasn't finished one yet.
+   * The watermark each group last finished a refresh with, every table of its snapshot built for
+   * it, read from the snapshot a query in `scope` would read. None for a group that hasn't
+   * finished one yet.
    */
-  public async refreshGroupWatermarks(groupIds: string[]): Promise<WatermarkValues> {
-    const cacheDriver = this.queryCache.getCacheDriver();
+  public async refreshGroupWatermarks(groupIds: string[], scope: WatermarkScope): Promise<WatermarkValues> {
     const entries = await Promise.all(groupIds.map(async groupId => [
       groupId,
-      await cacheDriver.get<{ value: string | null }>(this.refreshGroupWatermarkKey(groupId)),
+      await this.getRefreshGroupSnapshot(this.refreshGroupSnapshotKey({
+        refreshGroup: { id: groupId, invalidateKeyQueries: [], version: scope.refreshGroupVersions[groupId] },
+        timezone: scope.timezone,
+        preAggregationsSchema: scope.preAggregationsSchema,
+      })),
     ] as const));
-    return Object.fromEntries(entries.filter(([, entry]) => entry).map(([groupId, entry]) => [groupId, entry!.value]));
+    return Object.fromEntries(entries
+      .filter(([, snapshot]) => snapshot)
+      .map(([groupId, snapshot]) => [groupId, watermarkValueFromResult(snapshot!.refreshKeyValues[0])]));
   }
 
   public async getRefreshGroupSnapshot(key: string): Promise<RefreshGroupSnapshot | null> {
@@ -716,16 +720,6 @@ export class PreAggregations {
       if (snapshot) {
         // Written even when unchanged, as it expires once the scheduler stops writing it
         await this.setRefreshGroupSnapshot(key, snapshot);
-      }
-
-      // The group's watermark key comes first. Recorded when a snapshot moves on to a refresh
-      // every one of its tables finished, for queries that no snapshot table serves.
-      if (complete && (!existing || !R.equals(existing.refreshKeyValues, refreshKeyValues))) {
-        await this.queryCache.getCacheDriver().set(
-          this.refreshGroupWatermarkKey(first.refreshGroup.id),
-          { value: watermarkValueFromResult(refreshKeyValues![0]) },
-          this.touchTablePersistTime,
-        );
       }
 
       result = snapshot;
@@ -1240,8 +1234,9 @@ export class PreAggregations {
       // A group whose snapshot served no table of the query reads the watermark it last finished a
       // refresh with, and its current one only until it has finished one. Builds read the current one.
       const forBuild = queryBody.scheduledRefresh || queryBody.isJob || queryBody.forceBuildPreAggregations;
-      const finished = forBuild ? {} : await this.refreshGroupWatermarks(
+      const finished = forBuild || !queryBody.watermarkScope ? {} : await this.refreshGroupWatermarks(
         Object.keys(queryBody.watermarks || {}).filter(groupId => !(groupId in servedWatermarks)),
+        queryBody.watermarkScope,
       );
       watermarkValues = await this.resolveWatermarks(
         queryBody.watermarks,

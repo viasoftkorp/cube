@@ -10,6 +10,7 @@ import {
   CacheMode,
   LoggerFn,
   extractRequestUUID,
+  WatermarkScope,
 } from '@cubejs-backend/shared';
 import { CubeStoreCacheDriver, CubeStoreDriver } from '@cubejs-backend/cubestore-driver';
 import {
@@ -140,6 +141,8 @@ export type QueryBody = {
   lambdaQueries?: Record<string, LambdaQuery>;
   /** The watermark query of each refresh group whose WATERMARK the query reads, by `cube.group` */
   watermarks?: WatermarkQueries;
+  /** Keys, with each group, the snapshot whose watermark a query no snapshot table serves reads */
+  watermarkScope?: WatermarkScope;
   forceBuildPreAggregations?: boolean;
   orphanedTimeout?: number;
   metadata?: unknown;

@@ -39,7 +39,7 @@ describe('Refresh groups', () => {
     const [description] = query.preAggregations!.preAggregationsDescription();
 
     const groupKeyQuery = ['SELECT MAX(loaded_at) FROM etl_runs', [], { external: false, renewalThreshold: 10 }];
-    expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery] });
+    expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery], version: expect.any(String) });
     // A new value of the group's key rebuilds every pre-aggregation of the group
     expect(description.invalidateKeyQueries[description.invalidateKeyQueries.length - 1]).toEqual(groupKeyQuery);
   });
@@ -152,6 +152,37 @@ cubes:
       expect(query.watermarkQueries(params)).toEqual({ 'orders.etl': groupKeyQuery });
     });
 
+    it('versions the group by its pre-aggregations\' SQL and its watermark, the same for a query reading WATERMARK', async () => {
+      const versions = async (yaml: string) => {
+        const compilers = prepareYamlCompiler(yaml);
+        await compilers.compiler.compile();
+        const served = compilers.createQuery(PostgresQuery, {
+          measures: ['orders.count'],
+          timeDimensions: [{ dimension: 'orders.created_at', granularity: 'day' }],
+          timezone: 'UTC',
+        });
+        const [description] = served.preAggregations!.preAggregationsDescription();
+        // Not served by the rollup: reads the watermark of the snapshot the rollup is served from
+        const unserved = compilers.createQuery(PostgresQuery, { measures: ['orders.count'], dimensions: ['orders.created_at'], timezone: 'UTC' });
+        const { refreshGroupVersions } = unserved.watermarkScope(['orders.etl']);
+        expect(refreshGroupVersions).toEqual({ 'orders.etl': description.refreshGroup.version });
+        return description.refreshGroup.version;
+      };
+
+      const version = await versions(watermarkYaml);
+      // Another cube leaves the group's snapshots as they are
+      expect(await versions(`${watermarkYaml}
+  - name: customers
+    sql_table: customers
+    measures:
+      - name: count
+        type: count
+`)).toEqual(version);
+      // A new SQL of a pre-aggregation of the group, or of its watermark, starts it anew
+      expect(await versions(watermarkYaml.replace('FOR TIMESTAMP AS OF', 'FOR SYSTEM_TIME AS OF'))).not.toEqual(version);
+      expect(await versions(watermarkYaml.replace('FROM etl_runs', 'FROM etl_loads'))).not.toEqual(version);
+    });
+
     it('renders in the SQL and refresh keys of a pre-aggregation, which is in the cube\'s group', async () => {
       const compilers = prepareYamlCompiler(watermarkYaml);
       await compilers.compiler.compile();
@@ -163,7 +194,7 @@ cubes:
       });
       const [description] = query.preAggregations!.preAggregationsDescription();
 
-      expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery] });
+      expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery], version: expect.any(String) });
       expect(description.loadSql[1]).toContain('__cube_watermark__:orders.etl');
       expect(description.invalidateKeyQueries[0]).toEqual([
         'SELECT MAX(updated_at) FROM orders WHERE updated_at <= $1',

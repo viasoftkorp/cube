@@ -611,6 +611,7 @@ export class PreAggregations {
       refreshGroup: preAggregation.refreshGroup && {
         id: preAggregation.refreshGroup,
         invalidateKeyQueries: refreshGroupKeyQueries,
+        version: this.query.refreshGroupVersion(preAggregation.refreshGroup),
       },
     };
     // The queries of the groups whose WATERMARK the pre-aggregation's SQL reads, run before it is

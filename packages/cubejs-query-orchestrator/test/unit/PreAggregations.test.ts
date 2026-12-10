@@ -2516,11 +2516,12 @@ describe('PreAggregations', () => {
 
     test('a query no snapshot table serves reads the watermark its group last finished a refresh with', async () => {
       const watermarkQuery: QueryWithParams = ['SELECT max(loaded_at) FROM loads', []];
-      const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [watermarkQuery] } });
+      const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [watermarkQuery], version: 'v1' } });
       const finished = [{ max: '2024-02-01T00:00:00.000Z' }];
-      const query = () => preAggregations.loadAllPreAggregationsIfNeeded({
+      const query = (groupVersion = 'v1') => preAggregations.loadAllPreAggregationsIfNeeded({
         values: [watermarkParam('orders.etl')],
         watermarks: { 'orders.etl': watermarkQuery },
+        watermarkScope: { preAggregationsSchema: 'stb_pre_aggregations', refreshGroupVersions: { 'orders.etl': groupVersion } },
         requestId: 'cube-sql',
       });
 
@@ -2550,6 +2551,9 @@ describe('PreAggregations', () => {
       expect(values).toEqual([watermarkValueFromResult(finished)]);
       expect(values).not.toEqual(current.values);
       expect(mockDriver!.executedQueries).toEqual([]);
+
+      // After a change to the group's SQL, its new version has finished no refresh yet
+      expect((await query('v2')).values).toEqual(current.values);
     });
 
     test('keeps a snapshot another worker wrote while the partitions were checked', async () => {

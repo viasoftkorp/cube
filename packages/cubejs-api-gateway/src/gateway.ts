@@ -2826,6 +2826,8 @@ class ApiGateway {
           ),
           // ...and so do the watermarks of the refresh groups the others read
           watermarks: Object.assign({}, ...sqlQueries.map(q => q.watermarks || {})),
+          // The same for every cube query of the request
+          watermarkScope: sqlQueries.find(q => q.watermarkScope)?.watermarkScope,
         };
 
         if (request.streaming) {

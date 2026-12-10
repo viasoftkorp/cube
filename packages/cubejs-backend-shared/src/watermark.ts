@@ -15,3 +15,14 @@ export const watermarkParamGroup = (value: unknown): string | undefined => (
     ? value.substring(WATERMARK_PARAM_PREFIX.length)
     : undefined
 );
+
+/**
+ * What, with each refresh group, keys the snapshot a query that no snapshot table serves reads
+ * its group's watermark from: the one its pre-aggregations would be served from.
+ */
+export type WatermarkScope = {
+  timezone?: string,
+  preAggregationsSchema: string,
+  /** By `cube.group`: a group's snapshots are kept per version of its pre-aggregations' SQL */
+  refreshGroupVersions: Record<string, string>,
+};

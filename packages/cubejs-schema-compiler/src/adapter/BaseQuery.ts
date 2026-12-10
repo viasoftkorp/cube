@@ -6,6 +6,7 @@
  * @license Apache-2.0
  */
 
+import crypto from 'crypto';
 import cronParser from 'cron-parser';
 import inflection from 'inflection';
 import moment from 'moment-timezone';
@@ -27,6 +28,7 @@ import {
   findMinGranularityDimension,
   watermarkParam,
   watermarkParamGroup,
+  WatermarkScope,
   WATERMARK_PARAM_PREFIX,
 } from '@cubejs-backend/shared';
 
@@ -5700,6 +5702,47 @@ export class BaseQuery {
       return undefined;
     }
     return Object.fromEntries([...groupIds].map(groupId => [groupId, this.refreshGroupInvalidateKeyQueries(groupId)[0]]));
+  }
+
+  /**
+   * What, along with the group, keys the refresh group snapshots a query's pre-aggregations read:
+   * a query that reads none of them takes WATERMARK from the snapshot it would read.
+   */
+  public watermarkScope(groupPaths: string[]): WatermarkScope {
+    return {
+      timezone: this.options.timezone,
+      preAggregationsSchema: this.preAggregationSchema(),
+      refreshGroupVersions: Object.fromEntries(groupPaths.map(groupPath => [groupPath, this.refreshGroupVersion(groupPath)])),
+    };
+  }
+
+  /**
+   * The version of a refresh group: of the SQL of each of its pre-aggregations and of its
+   * watermark. Its snapshots are kept per version, so a change starts the group anew.
+   */
+  public refreshGroupVersion(groupPath: string): string {
+    return this.cacheValue(
+      ['refreshGroupVersion', groupPath, this.options.timezone],
+      () => {
+        const group = this.cubeEvaluator.refreshGroupByPath(groupPath);
+        if (!group) {
+          throw new UserError(`Refresh group '${groupPath}' is not defined`);
+        }
+        // A query of its own, so the version doesn't depend on the query that asks for it
+        const query = this.newSubQueryForCube(group.cube, { rowLimit: null, offset: null, preAggregationQuery: true });
+        const members = this.cubeEvaluator.scheduledPreAggregations()
+          .filter(p => p.preAggregation.refreshGroup === groupPath)
+          .sort((a, b) => (a.id < b.id ? -1 : 1))
+          .map(p => [
+            p.id,
+            query.preAggregationQueryForSqlEvaluation(p.cube, p.preAggregation).preAggregationSql(p.cube, p.preAggregation),
+            p.indexesReferences,
+          ]);
+        return crypto.createHash('md5')
+          .update(JSON.stringify([members, this.refreshGroupInvalidateKeyQueries(groupPath)]))
+          .digest('hex');
+      },
+    );
   }
 
   /**
