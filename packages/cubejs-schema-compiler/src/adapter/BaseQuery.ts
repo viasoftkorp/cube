@@ -4672,7 +4672,10 @@ export class BaseQuery {
       if (cubeFromPath.refreshKey) {
         if (cubeFromPath.refreshKey.sql) {
           return [
-            this.evaluateSql(cube, cubeFromPath.refreshKey.sql),
+            this.withoutWatermark(
+              `the refresh_key of cube '${cube}'`,
+              () => this.evaluateSql(cube, cubeFromPath.refreshKey.sql),
+            ),
             {
               external: false,
               renewalThreshold: cubeFromPath.refreshKey.every
@@ -5653,10 +5656,29 @@ export class BaseQuery {
   }
 
   /**
+   * Where `WATERMARK` is being evaluated and can't be used: the queries of a cube's refresh key
+   * run on their own, with no refresh group state to read the watermark from.
+   */
+  protected watermarkRefusedIn: string | undefined;
+
+  protected withoutWatermark<T>(where: string, fn: () => T): T {
+    const previous = this.watermarkRefusedIn;
+    this.watermarkRefusedIn = where;
+    try {
+      return fn();
+    } finally {
+      this.watermarkRefusedIn = previous;
+    }
+  }
+
+  /**
    * The param `WATERMARK` renders as in the SQL of `cubeName`: the orchestrator replaces it with
    * the watermark of the cube's refresh group.
    */
   public watermarkParam(cubeName: string): string {
+    if (this.watermarkRefusedIn) {
+      throw new UserError(`WATERMARK can't be used in ${this.watermarkRefusedIn}`);
+    }
     return this.paramAllocator.allocateParam(watermarkParam(BaseQuery.cubeRefreshGroupId(this.cubeEvaluator, cubeName)));
   }
 

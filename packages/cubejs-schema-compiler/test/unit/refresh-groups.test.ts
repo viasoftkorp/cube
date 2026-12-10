@@ -305,6 +305,18 @@ cubes:
       expect(query.buildSqlAndParams()[1]).toEqual(['__cube_watermark__:orders.etl']);
     });
 
+    it('is an error in the refresh key of a cube', async () => {
+      const compilers = prepareYamlCompiler(watermarkYaml.replace('    refresh_group: etl\n', `    refresh_group: etl
+    refresh_key:
+      sql: SELECT MAX(id) FROM orders FOR TIMESTAMP AS OF {WATERMARK}
+`));
+      await compilers.compiler.compile();
+
+      // Its query runs with the cache keys of queries, which have no refresh group state to read
+      const query = compilers.createQuery(PostgresQuery, { measures: ['orders.count'], dimensions: ['orders.created_at'], timezone: 'UTC' });
+      expect(() => query.cacheKeyQueries()).toThrow("WATERMARK can't be used in the refresh_key of cube 'orders'");
+    });
+
     it('is an error in the source data a rollup lambda unions', async () => {
       const compilers = prepareCompiler({
         fileName: 'main.js',
