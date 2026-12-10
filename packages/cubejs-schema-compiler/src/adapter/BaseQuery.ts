@@ -5664,6 +5664,7 @@ export class BaseQuery {
   protected withoutWatermark<T>(where: string, fn: () => T): T {
     const previous = this.watermarkRefusedIn;
     this.watermarkRefusedIn = where;
+
     try {
       return fn();
     } finally {

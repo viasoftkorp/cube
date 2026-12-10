@@ -21,8 +21,6 @@ import {
 } from './PreAggregations';
 import { DriverFactory, DriverFactoryByDataSource } from './DriverFactory';
 import { QueryStream } from './QueryStream';
-import { replaceWatermarksInQuery } from './Watermarks';
-import type { WatermarkValues } from './Watermarks';
 
 export type CacheAndQueryDriverType = 'memory' | 'cubestore' | /** removed, used for exception */ 'redis';
 
@@ -226,9 +224,7 @@ export class QueryOrchestrator {
     const {
       preAggregationsTablesToTempTables,
       values,
-      watermarkValues,
     } = await this.preAggregations.loadAllPreAggregationsIfNeeded(query);
-    query.cacheKeyQueries = QueryOrchestrator.cacheKeyQueriesWithWatermarks(query.cacheKeyQueries, watermarkValues);
     // A streamed query reads no Cube Store pre-aggregation, so without a rollup in the
     // data source it would query the source itself
     if (this.rollupOnlyMode && preAggregationsTablesToTempTables.length === 0) {
@@ -259,14 +255,12 @@ export class QueryOrchestrator {
     const {
       preAggregationsTablesToTempTables,
       values,
-      watermarkValues,
     } = await this.preAggregations.loadAllPreAggregationsIfNeeded(queryBody);
 
-    if (values || watermarkValues) {
+    if (values) {
       queryBody = {
         ...queryBody,
-        values: values || queryBody.values,
-        cacheKeyQueries: QueryOrchestrator.cacheKeyQueriesWithWatermarks(queryBody.cacheKeyQueries, watermarkValues),
+        values
       };
     }
 
@@ -331,25 +325,6 @@ export class QueryOrchestrator {
       external: queryBody.external,
       usedPreAggregations,
       lastRefreshTime: lastRefreshTimestamp && new Date(lastRefreshTimestamp),
-    };
-  }
-
-  /**
-   * A query's refresh keys can read WATERMARK too, rendered as the query's own.
-   */
-  protected static cacheKeyQueriesWithWatermarks(
-    cacheKeyQueries: QueryBody['cacheKeyQueries'],
-    watermarkValues: WatermarkValues | undefined,
-  ): QueryBody['cacheKeyQueries'] {
-    if (!watermarkValues || !cacheKeyQueries) {
-      return cacheKeyQueries;
-    }
-    if (Array.isArray(cacheKeyQueries)) {
-      return cacheKeyQueries.map(query => replaceWatermarksInQuery(query, watermarkValues));
-    }
-    return {
-      ...cacheKeyQueries,
-      queries: cacheKeyQueries.queries?.map(query => replaceWatermarksInQuery(query, watermarkValues)),
     };
   }
 
