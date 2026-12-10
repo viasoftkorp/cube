@@ -3,9 +3,9 @@
 exports[`the generated manifest marks the same places where it differs from Core 1`] = `
 Object {
   "converts-string": 44,
-  "custom": 272,
+  "custom": 269,
   "function": 514,
-  "function-condition": 79,
+  "function-condition": 78,
   "list-of-either": 2,
 }
 `;
@@ -740,6 +740,14 @@ Object {
           ],
           "deprecated": true,
         },
+        "^refreshGroup$": Object {
+          "allOf": Array [
+            Object {
+              "$ref": "#/definitions/cube_refresh_group",
+            },
+          ],
+          "deprecated": true,
+        },
         "^refreshGroups$": Object {
           "allOf": Array [
             Object {
@@ -903,6 +911,9 @@ Object {
           "description": "Whether this cube or view is publicly accessible",
           "type": "boolean",
         },
+        "refresh_group": Object {
+          "$ref": "#/definitions/cube_refresh_group",
+        },
         "refresh_groups": Object {
           "$ref": "#/definitions/cube_refresh_groups",
         },
@@ -993,111 +1004,59 @@ Object {
         "object",
       ],
     },
+    "cube_refresh_group": Object {
+      "description": "Refresh group of the cube, as cube.group, or the group's name alone for a group of this cube: its pre-aggregations are in the group, and WATERMARK in its SQL renders as the group's watermark",
+      "type": "string",
+    },
     "cube_refresh_groups": Object {
-      "description": "Groups of pre-aggregations that queries read at a consistent state: a query never mixes tables refreshed for different values of the group refresh key",
+      "description": "Groups of pre-aggregations that queries read at a consistent state: a query never mixes tables refreshed for different watermarks of the group",
       "items": Object {
         "additionalProperties": false,
-        "allOf": Array [
-          Object {
-            "anyOf": Array [
-              Object {
-                "required": Array [
-                  "refresh_key",
-                ],
-              },
-              Object {
-                "required": Array [
-                  "refreshKey",
-                ],
-              },
-            ],
-          },
-        ],
-        "patternProperties": Object {
-          "^refreshKey$": Object {
-            "allOf": Array [
-              Object {
-                "$ref": "#/definitions/cube_refresh_key",
-              },
-            ],
-            "deprecated": true,
-          },
-        },
         "properties": Object {
           "name": Object {
             "description": "Name of the refresh group, unique within the cube",
             "pattern": "^[_a-zA-Z][_a-zA-Z0-9]*$",
             "type": "string",
           },
-          "refresh_key": Object {
-            "$ref": "#/definitions/cube_refresh_key",
-          },
-        },
-        "required": Array [
-          "name",
-        ],
-        "type": "object",
-      },
-      "type": "array",
-    },
-    "cube_refresh_key": Object {
-      "anyOf": Array [
-        Object {
-          "additionalProperties": false,
-          "properties": Object {
-            "every": Object {
-              "description": "How often the sql check runs (e.g., '1 hour'); defaults to 10 seconds",
-              "type": "string",
-            },
-            "sql": Object {
-              "description": "SQL query whose result changing starts a new version of the group",
-              "items": Object {
+          "watermark": Object {
+            "additionalProperties": false,
+            "description": "Until every pre-aggregation of the group is refreshed for a new watermark, queries keep reading the tables of the previous one",
+            "properties": Object {
+              "every": Object {
+                "description": "How often the watermark query runs",
+                "type": "string",
+              },
+              "sql": Object {
+                "description": "SQL query returning the point the source data has reached, such as the time of its last load. A new value starts a new version of the group, and WATERMARK renders as the value the queried tables were built for",
+                "items": Object {
+                  "type": Array [
+                    "string",
+                    "number",
+                    "boolean",
+                  ],
+                },
                 "type": Array [
                   "string",
                   "number",
                   "boolean",
+                  "array",
+                  "object",
                 ],
               },
-              "type": Array [
-                "string",
-                "number",
-                "boolean",
-                "array",
-                "object",
-              ],
             },
+            "required": Array [
+              "sql",
+            ],
+            "type": "object",
           },
-          "required": Array [
-            "sql",
-          ],
-          "type": "object",
         },
-        Object {
-          "additionalProperties": false,
-          "properties": Object {
-            "every": Object {
-              "anyOf": Array [
-                Object {
-                  "type": "string",
-                },
-                Object {
-                  "type": "string",
-                },
-              ],
-              "description": "Interval that starts a new version of the group (e.g., '1 hour', '1 day')",
-            },
-            "timezone": Object {
-              "description": "Timezone for refresh scheduling",
-              "type": "string",
-            },
-          },
-          "required": Array [
-            "every",
-          ],
-          "type": "object",
-        },
-      ],
-      "description": "When the group moves to a new version. Until every pre-aggregation of the group is refreshed for the new version, queries keep reading the tables of the previous one",
+        "required": Array [
+          "name",
+          "watermark",
+        ],
+        "type": "object",
+      },
+      "type": "array",
     },
     "dimension": Object {
       "else": Object {

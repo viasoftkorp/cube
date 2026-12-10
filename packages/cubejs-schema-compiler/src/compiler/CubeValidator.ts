@@ -841,22 +841,16 @@ const CubeRefreshKeySchema = condition(
   )
 );
 
-const RefreshGroupRefreshKeySchema = condition(
-  (s) => defined(s.sql),
-  Joi.object().keys({
-    sql: Joi.func().required().description('SQL query whose result changing starts a new version of the group'),
-    every: everyInterval.description(refreshKeySqlEveryDescription),
-  }),
-  Joi.object().keys({
-    every: Joi.alternatives().try(everyInterval, everyCronInterval).required().description("Interval that starts a new version of the group (e.g., '1 hour', '1 day')"),
-    timezone: everyCronTimeZone.description('Timezone for refresh scheduling'),
-  })
-);
-
 const RefreshGroupsSchema = Joi.array().items(Joi.object().keys({
   name: identifier.required().description('Name of the refresh group, unique within the cube'),
-  refreshKey: RefreshGroupRefreshKeySchema.required().description(
-    'When the group moves to a new version. Until every pre-aggregation of the group is refreshed for the new version, queries keep reading the tables of the previous one'
+  watermark: Joi.object().keys({
+    sql: Joi.func().required().description(
+      'SQL query returning the point the source data has reached, such as the time of its last load. ' +
+      'A new value starts a new version of the group, and WATERMARK renders as the value the queried tables were built for'
+    ),
+    every: everyInterval.description('How often the watermark query runs'),
+  }).required().description(
+    'Until every pre-aggregation of the group is refreshed for a new watermark, queries keep reading the tables of the previous one'
   ),
 }));
 
@@ -1276,7 +1270,8 @@ const baseSchema = {
 };
 
 const cubeSchema = inherit(baseSchema, {
-  refreshGroups: RefreshGroupsSchema.description('Groups of pre-aggregations that queries read at a consistent state: a query never mixes tables refreshed for different values of the group refresh key'),
+  refreshGroups: RefreshGroupsSchema.description('Groups of pre-aggregations that queries read at a consistent state: a query never mixes tables refreshed for different watermarks of the group'),
+  refreshGroup: Joi.string().description("Refresh group of the cube, as cube.group, or the group's name alone for a group of this cube: its pre-aggregations are in the group, and WATERMARK in its SQL renders as the group's watermark"),
   sql: Joi.func().description('SQL query whose result is the table the cube queries; use instead of sql_table'),
   sqlTable: Joi.func().description('Database table name for the cube'),
   calendar: Joi.boolean().strict().description('Designates this cube as a calendar cube, enabling custom time shifts and granularities for fiscal calendars and other non-standard time calculations.'),

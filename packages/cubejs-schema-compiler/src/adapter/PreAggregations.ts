@@ -543,7 +543,7 @@ export class PreAggregations {
 
     const aggregationsColumns = this.aggregationsColumns(preAggregation, queryForSqlEvaluation);
 
-    return {
+    const description: FullPreAggregationDescription = {
       preAggregationId: `${cube}.${preAggregationName}`,
       timezone: this.query.options?.timezone,
       timestampFormat: queryForSqlEvaluation.timestampFormat(),
@@ -613,6 +613,12 @@ export class PreAggregations {
         invalidateKeyQueries: refreshGroupKeyQueries,
       },
     };
+    // The queries of the groups whose WATERMARK the pre-aggregation's SQL reads, run before it is
+    const watermarks = this.query.watermarkQueries(
+      ...[description.loadSql, description.sql, ...description.invalidateKeyQueries, ...(description.preAggregationStartEndQueries || [])]
+        .map(sqlAndParams => (sqlAndParams as unknown[] | undefined)?.[1] as unknown[] | undefined)
+    );
+    return watermarks ? { ...description, watermarks } : description;
   }
 
   private preAggregationTableName(cube: string, preAggregationName: string, preAggregation: { sqlAlias?: string }, skipSchema: boolean = false): string {

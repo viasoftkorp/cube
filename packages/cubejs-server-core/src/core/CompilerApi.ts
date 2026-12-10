@@ -89,6 +89,7 @@ export interface SqlResult {
   timeDimensionField?: string;
   order?: any;
   cacheKeyQueries: any;
+  watermarks?: Record<string, any>;
   preAggregations: any;
   dataSource: string;
   aliasNameToMember: any;
@@ -486,6 +487,8 @@ export class CompilerApi {
         order: sqlGenerator.order,
         cacheKeyQueries: sqlGenerator.cacheKeyQueries(),
         preAggregations: sqlGenerator.preAggregations.preAggregationsDescription(),
+        // The refresh groups whose WATERMARK the query reads, by `cube.group`
+        watermarks: sql ? sqlGenerator.watermarkQueries(sql[1]) : undefined,
         dataSource: sqlGenerator.dataSource,
         aliasNameToMember: sqlGenerator.aliasNameToMember,
         rollupMatchResults: includeDebugInfo ?

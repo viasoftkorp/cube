@@ -348,6 +348,9 @@ const hasRelativeDateValue = (item: any): boolean => {
 export class CubeEvaluator extends CubeSymbols {
   public evaluatedCubes: Record<string, EvaluatedCube> = {};
 
+  /** `cube.group` of each grouped cube's refresh group */
+  protected cubeRefreshGroups: Record<string, string> = {};
+
   public primaryKeys: Record<string, string[]> = {};
 
   public byFileName: Partial<Record<string, CubeDefinitionExtended[]>> = {};
@@ -1219,16 +1222,39 @@ export class CubeEvaluator extends CubeSymbols {
       groupNames.add(group.name);
     }
 
+    const cubeGroup = cube.refreshGroup && this.refreshGroupPath(cube.name, cube.refreshGroup);
+    if (cubeGroup) {
+      if (!this.refreshGroupByPath(cubeGroup)) {
+        errorReporter.error(`Cube '${cube.name}' references refresh group '${cubeGroup}', which is not defined`);
+      } else if ((cube.dataSource || 'default') !== this.cubeDataSource(this.refreshGroupByPath(cubeGroup)!.cube)) {
+        // The watermark query runs alongside the cube's queries
+        errorReporter.error(`Cube '${cube.name}' references refresh group '${cubeGroup}' of another data source`);
+      } else {
+        this.cubeRefreshGroups[cube.name] = cubeGroup;
+      }
+    }
+
+    for (const [preAggregationName, preAggregation] of Object.entries(cube.preAggregations || {}) as [string, any][]) {
+      // Pre-aggregations of a grouped cube are built and served with its group
+      if (cubeGroup && !preAggregation.refreshGroup && (preAggregation.type === 'rollup' || preAggregation.type === 'originalSql') &&
+        preAggregation.scheduledRefresh) {
+        cube.preAggregations[preAggregationName] = { ...preAggregation, refreshGroup: cubeGroup };
+      }
+    }
+
     const grouped = (Object.entries(cube.preAggregations || {}) as [string, any][])
       .filter(([, preAggregation]) => preAggregation.refreshGroup);
 
     for (const [preAggregationName, preAggregation] of grouped) {
-      const path = preAggregation.refreshGroup.includes('.')
-        ? preAggregation.refreshGroup
-        : `${cube.name}.${preAggregation.refreshGroup}`;
+      const path = this.refreshGroupPath(cube.name, preAggregation.refreshGroup);
       const preAggregationId = `${cube.name}.${preAggregationName}`;
 
-      if (preAggregation.type !== 'rollup' && preAggregation.type !== 'originalSql') {
+      if (cubeGroup && path !== cubeGroup) {
+        errorReporter.error(
+          `Pre-aggregation '${preAggregationId}' is in refresh group '${path}', but its cube is in '${cubeGroup}': ` +
+          'a pre-aggregation of a grouped cube is in the cube\'s group'
+        );
+      } else if (preAggregation.type !== 'rollup' && preAggregation.type !== 'originalSql') {
         errorReporter.error(
           `Pre-aggregation '${preAggregationId}' of type ${preAggregation.type} can't have a refresh_group: ` +
           'only rollup and original_sql pre-aggregations are built, put the rollups it references in the group instead'
@@ -1278,6 +1304,17 @@ export class CubeEvaluator extends CubeSymbols {
       // Reported where the lambda is resolved
       return [];
     }
+  }
+
+  protected refreshGroupPath(cubeName: string, group: string): string {
+    return group.includes('.') ? group : `${cubeName}.${group}`;
+  }
+
+  /**
+   * `cube.group` of the cube's own refresh group, the one `WATERMARK` in its SQL reads.
+   */
+  public cubeRefreshGroupId(cubeName: string): string | undefined {
+    return this.cubeRefreshGroups[cubeName];
   }
 
   public refreshGroupByPath(path: string): (RefreshGroupDefinition & { cube: string, id: string }) | undefined {

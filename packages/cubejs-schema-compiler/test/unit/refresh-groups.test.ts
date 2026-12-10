@@ -8,7 +8,7 @@ cubes:
     sql_table: orders
     refresh_groups:
       - name: etl
-        refresh_key:
+        watermark:
           sql: SELECT MAX(loaded_at) FROM etl_runs
     measures:
       - name: count
@@ -48,7 +48,7 @@ describe('Refresh groups', () => {
     ['inherits', '', 'SELECT MAX(loaded_at) FROM etl_runs'],
     ['overrides', `
       - name: etl
-        refresh_key:
+        watermark:
           sql: SELECT MAX(loaded_at) FROM eu_etl_runs`, 'SELECT MAX(loaded_at) FROM eu_etl_runs'],
   ])('puts an inherited pre-aggregation in a group of the cube that %s the group', async (_, etlGroup, groupKeySql) => {
     const compilers = prepareYamlCompiler(`${ordersYaml('etl')}
@@ -56,8 +56,8 @@ describe('Refresh groups', () => {
     extends: orders
     refresh_groups:
       - name: eu_etl
-        refresh_key:
-          every: 1 hour${etlGroup}
+        watermark:
+          sql: SELECT MAX(loaded_at) FROM eu_etl_runs${etlGroup}
 `);
     await compilers.compiler.compile();
 
@@ -92,34 +92,149 @@ describe('Refresh groups', () => {
       .toThrow("Streaming pre-aggregation 'orders.daily' can't be in refresh group 'orders.etl'");
   });
 
-  it('renders an every refresh key', async () => {
-    const compilers = prepareCompiler({
-      fileName: 'main.js',
-      content: `
-        cube('orders', {
-          sql_table: 'orders',
-          refreshGroups: [{ name: 'hourly', refreshKey: { every: '1 hour' } }],
-          measures: { count: { type: 'count' } },
-          preAggregations: {
-            total: { measures: [count], refreshGroup: 'hourly' },
-          },
-        });
-        cube('returns', {
-          sql_table: 'returns',
-          measures: { count: { type: 'count' } },
-          preAggregations: {
-            total: { measures: [count], refreshGroup: 'orders.hourly' },
-          },
-        });
-      `,
-    });
+  it('renders the cadence of a watermark', async () => {
+    const compilers = prepareYamlCompiler(ordersYaml('etl').replace(
+      '          sql: SELECT MAX(loaded_at) FROM etl_runs',
+      '          sql: SELECT MAX(loaded_at) FROM etl_runs\n          every: 1 hour',
+    ));
     await compilers.compiler.compile();
 
-    const query = compilers.createQuery(PostgresQuery, { measures: ['returns.count'], timezone: 'UTC' });
+    const query = compilers.createQuery(PostgresQuery, {
+      measures: ['orders.count'],
+      timeDimensions: [{ dimension: 'orders.created_at', granularity: 'day' }],
+      timezone: 'UTC',
+    });
     const [description] = query.preAggregations!.preAggregationsDescription();
 
-    expect(description.refreshGroup.id).toEqual('orders.hourly');
-    expect(description.refreshGroup.invalidateKeyQueries[0][0]).toMatch(/FLOOR\(.*3600\) as refresh_key/);
+    expect(description.refreshGroup.invalidateKeyQueries).toEqual([
+      ['SELECT MAX(loaded_at) FROM etl_runs', [], { external: false, renewalThreshold: 3600 }],
+    ]);
+  });
+
+  describe('WATERMARK', () => {
+    const watermarkYaml = `
+cubes:
+  - name: orders
+    sql: SELECT * FROM orders FOR TIMESTAMP AS OF {WATERMARK}
+    refresh_group: etl
+    refresh_groups:
+      - name: etl
+        watermark:
+          sql: SELECT MAX(loaded_at) FROM etl_runs
+    measures:
+      - name: count
+        type: count
+    dimensions:
+      - name: created_at
+        sql: created_at
+        type: time
+    pre_aggregations:
+      - name: daily
+        measures:
+          - count
+        time_dimension: created_at
+        granularity: day
+        refresh_key:
+          sql: SELECT MAX(updated_at) FROM orders WHERE updated_at <= {WATERMARK}
+`;
+    const groupKeyQuery = ['SELECT MAX(loaded_at) FROM etl_runs', [], { external: false, renewalThreshold: 10 }];
+
+    it('renders as the param of the cube\'s group in a query', async () => {
+      const compilers = prepareYamlCompiler(watermarkYaml);
+      await compilers.compiler.compile();
+
+      // Not served by the rollup
+      const query = compilers.createQuery(PostgresQuery, { measures: ['orders.count'], dimensions: ['orders.created_at'], timezone: 'UTC' });
+      const [sql, params] = query.buildSqlAndParams();
+
+      expect(sql).toMatch(/FOR TIMESTAMP AS OF \$1/);
+      expect(params).toEqual(['__cube_watermark__:orders.etl']);
+      expect(query.watermarkQueries(params)).toEqual({ 'orders.etl': groupKeyQuery });
+    });
+
+    it('renders in the SQL and refresh keys of a pre-aggregation, which is in the cube\'s group', async () => {
+      const compilers = prepareYamlCompiler(watermarkYaml);
+      await compilers.compiler.compile();
+
+      const query = compilers.createQuery(PostgresQuery, {
+        measures: ['orders.count'],
+        timeDimensions: [{ dimension: 'orders.created_at', granularity: 'day' }],
+        timezone: 'UTC',
+      });
+      const [description] = query.preAggregations!.preAggregationsDescription();
+
+      expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery] });
+      expect(description.loadSql[1]).toContain('__cube_watermark__:orders.etl');
+      expect(description.invalidateKeyQueries[0]).toEqual([
+        'SELECT MAX(updated_at) FROM orders WHERE updated_at <= $1',
+        ['__cube_watermark__:orders.etl'],
+        { external: false, renewalThreshold: 10 },
+      ]);
+      expect(description.watermarks).toEqual({ 'orders.etl': groupKeyQuery });
+    });
+
+    it('is an error in a cube without a refresh group', async () => {
+      const compilers = prepareYamlCompiler(watermarkYaml.replace('    refresh_group: etl\n', ''));
+      await compilers.compiler.compile();
+
+      const query = compilers.createQuery(PostgresQuery, { measures: ['orders.count'], dimensions: ['orders.created_at'], timezone: 'UTC' });
+
+      expect(() => query.buildSqlAndParams()).toThrow("WATERMARK is used in cube 'orders', which has no refresh_group");
+    });
+
+    it('is an error in the watermark of a group', async () => {
+      const compilers = prepareYamlCompiler(
+        watermarkYaml.replace('SELECT MAX(loaded_at) FROM etl_runs', 'SELECT MAX(loaded_at) FROM etl_runs WHERE loaded_at > {WATERMARK}')
+      );
+      await compilers.compiler.compile();
+
+      const query = compilers.createQuery(PostgresQuery, {
+        measures: ['orders.count'],
+        timeDimensions: [{ dimension: 'orders.created_at', granularity: 'day' }],
+        timezone: 'UTC',
+      });
+
+      expect(() => query.preAggregations!.preAggregationsDescription())
+        .toThrow("The watermark of refresh group 'orders.etl' can't use WATERMARK");
+    });
+
+    it('renders in a JavaScript model', async () => {
+      const compilers = prepareCompiler({
+        fileName: 'main.js',
+        content: `
+          cube('orders', {
+            sql: \`SELECT * FROM orders FOR TIMESTAMP AS OF \${WATERMARK}\`,
+            refreshGroup: 'etl',
+            refreshGroups: [{ name: 'etl', watermark: { sql: 'SELECT MAX(loaded_at) FROM etl_runs' } }],
+            measures: { count: { type: 'count' } },
+          });
+        `,
+      });
+      await compilers.compiler.compile();
+
+      const query = compilers.createQuery(PostgresQuery, { measures: ['orders.count'], timezone: 'UTC' });
+
+      expect(query.buildSqlAndParams()[1]).toEqual(['__cube_watermark__:orders.etl']);
+    });
+  });
+
+  it('rejects a pre-aggregation in another group than its cube', async () => {
+    const { compiler } = prepareYamlCompiler(ordersYaml('other').replace('    refresh_groups:', `    refresh_group: etl
+    refresh_groups:
+      - name: other
+        watermark:
+          sql: SELECT 1`));
+
+    await expect(compiler.compile()).rejects.toThrow(
+      /Pre-aggregation 'orders.daily' is in refresh group 'orders.other', but its cube is in 'orders.etl'/
+    );
+  });
+
+  it('rejects a cube in a group that is not defined', async () => {
+    const { compiler } = prepareYamlCompiler(ordersYaml('etl').replace('    refresh_groups:', `    refresh_group: missing
+    refresh_groups:`));
+
+    await expect(compiler.compile()).rejects.toThrow(/Cube 'orders' references refresh group 'orders.missing', which is not defined/);
   });
 
   it('rejects a reference to a group that is not defined', async () => {
@@ -196,8 +311,8 @@ describe('Refresh groups', () => {
   it('rejects a group defined twice', async () => {
     const { compiler } = prepareYamlCompiler(
       ordersYaml('etl').replace('    measures:', `      - name: etl
-        refresh_key:
-          every: 1 day
+        watermark:
+          sql: SELECT 1
     measures:`)
     );
 

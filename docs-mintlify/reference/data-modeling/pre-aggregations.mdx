@@ -1437,11 +1437,13 @@ cube(`orders`, {
 
 Puts the pre-aggregation into a [refresh group][ref-cube-refresh-groups]:
 queries read the tables that every pre-aggregation of the group had for the
-same value of the group's `refresh_key`. Reference a group of the same cube by
+same value of the group's `watermark`. A pre-aggregation of a cube with a
+[`refresh_group`][ref-cube-refresh-group] is in that group without this
+parameter, and can't be in another one. Reference a group of the same cube by
 its name, or a group of another cube as `cube_name.group_name`. A cube that
 [extends][ref-cube-extends] another inherits its refresh groups, so a
 pre-aggregation it inherits with a group name alone joins the extending
-cube's group of that name. A change of the group's `refresh_key` rebuilds
+cube's group of that name. A change of the group's `watermark` rebuilds
 every partition, including partitions outside
 [`update_window`][self-update-window].
 
@@ -2015,5 +2017,6 @@ cube(`orders`, {
 [ref-env-allow-non-strict]: /reference/configuration/environment-variables#cubejs-pre-aggregations-allow-non-strict-date-range-match
 [ref-rollup-join-indexing]: /docs/pre-aggregations/using-pre-aggregations#indexing-the-joined-rollup-for-partition-pruning
 [ref-cube-refresh-groups]: /reference/data-modeling/cube#refresh_groups
+[ref-cube-refresh-group]: /reference/data-modeling/cube#refresh_group
 [ref-cube-extends]: /reference/data-modeling/cube#extends
 [self-scheduled-refresh]: #scheduled_refresh

@@ -407,7 +407,7 @@ cubes:
     sql_table: orders
     refresh_groups:
       - name: etl
-        refresh_key:
+        watermark:
           sql: SELECT group_version
           every: 1 second
     measures:
@@ -489,8 +489,12 @@ class MockDriver extends BaseDriver {
   // eslint-disable-next-line @typescript-eslint/no-empty-function
   public async testConnection() {}
 
-  public query(query: string) {
+  /** The params of each executed query, in the order of `executedQueries` */
+  public executedParams: unknown[][] = [];
+
+  public query(query: string, values: unknown[] = []) {
     this.executedQueries.push(query);
+    this.executedParams.push(values);
 
     // Track query attempts for backoff testing
     if (this.failQueryPattern && query.match(this.failQueryPattern)) {
@@ -563,7 +567,7 @@ class MockDriver extends BaseDriver {
     return null;
   }
 
-  public loadPreAggregationIntoTable(preAggregationTableName: string, loadSql: string) {
+  public loadPreAggregationIntoTable(preAggregationTableName: string, loadSql: string, params: unknown[] = []) {
     const matchedTableName = preAggregationTableName.match(/^(.*)_([0-9a-z]+)_([0-9a-z]+)_([0-9a-z]+)$/);
     const timezoneMatch = loadSql.match(/AT TIME ZONE '(.*?)'/);
     const timezone = timezoneMatch && timezoneMatch[1];
@@ -574,7 +578,7 @@ class MockDriver extends BaseDriver {
       fromTable: match[1] ? { preAggTable: match[1] && match[1].trim() } : match[2] && match[2].trim(),
     });
     this.tables.push(preAggregationTableName.substring(0, 100));
-    const promise: any = this.query(loadSql);
+    const promise: any = this.query(loadSql, params);
     const resPromise: any = promise.then(() => this.tablesReady.push(preAggregationTableName.substring(0, 100)));
     resPromise.cancel = promise.cancel;
     return resPromise;
@@ -1109,6 +1113,108 @@ describe('Refresh Scheduler', () => {
       mockDriver.shouldFailQuery = false;
     }
     expect((await snapshot())!.refreshKeyValues).toEqual([[{ refresh_key: 5 }]]);
+  });
+
+  test('WATERMARK renders as the watermark a table is built for and a query reads', async () => {
+    process.env.CUBEJS_EXTERNAL_DEFAULT = 'false';
+    const { refreshScheduler, mockDriver, serverCore, compilerApi } = setupScheduler({
+      repository: {
+        localPath: () => __dirname,
+        dataSchemaFiles: () => Promise.resolve([{ fileName: 'orders.yml', content: `
+cubes:
+  - name: Orders
+    sql: SELECT * FROM orders WHERE loaded_at <= {WATERMARK}
+    refresh_group: etl
+    refresh_groups:
+      - name: etl
+        watermark:
+          sql: SELECT group_version
+          every: 1 second
+    measures:
+      - name: count
+        type: count
+    dimensions:
+      - name: time
+        sql: timestamp
+        type: time
+    pre_aggregations:
+      - name: total
+        measures:
+          - count
+        refresh_key:
+          sql: SELECT total_version FROM orders WHERE loaded_at <= {WATERMARK}
+          every: 1 second
+` }]),
+      },
+      skipAssertSecurityContext: true,
+    });
+    const ctx = { authInfo: {}, securityContext: {}, requestId: 'watermark' };
+    mockDriver.refreshKeyValues = { group_version: 'w1', total_version: 1 };
+
+    const orchestratorApi = await serverCore.getOrchestratorApi(ctx);
+    const preAggregations = orchestratorApi.getQueryOrchestrator().getPreAggregations();
+
+    let refreshCounter = 0;
+    const refresh = async () => {
+      await mockDriver.delay(1100);
+      refreshCounter++;
+
+      for (let i = 0; i < 1000; i++) {
+        const { finished } = await refreshScheduler.runScheduledRefresh({ ...ctx, requestId: `watermark-${refreshCounter}` }, {
+          concurrency: 1, workerIndices: [0], timezones: ['UTC'],
+        });
+        if (finished) {
+          return;
+        }
+      }
+      throw new Error('Scheduled refresh did not finish');
+    };
+    const paramsOf = (pattern: RegExp) => mockDriver.executedQueries
+      .map((query, i) => [query, mockDriver.executedParams[i]] as const)
+      .filter(([query]) => pattern.test(query))
+      .map(([, params]) => params);
+
+    await refresh();
+    // The table and its own refresh key read the watermark the group key versions the table with
+    expect(R.uniq(paramsOf(/CREATE TABLE stb_pre_aggregations\.orders_total/))).toEqual([['w1']]);
+    expect(R.uniq(paramsOf(/SELECT total_version/))).toEqual([['w1']]);
+
+    const rollupQuery = await compilerApi.getSql(<NormalizedQuery>{ measures: ['Orders.count'], timezone: 'UTC' });
+    const liveQuery = await compilerApi.getSql(<NormalizedQuery>{ measures: ['Orders.count'], dimensions: ['Orders.time'], timezone: 'UTC' });
+    expect(liveQuery.watermarks).toEqual({ 'Orders.etl': [expect.stringContaining('SELECT group_version'), [], expect.any(Object)] });
+    const watermarkOf = async (body: Record<string, unknown>) => (await preAggregations.loadAllPreAggregationsIfNeeded({
+      requestId: 'watermark-query',
+      ...body,
+    })).values;
+
+    // A query that reads no table of the group reads its current watermark
+    expect(await watermarkOf({ values: liveQuery.sql[1], watermarks: liveQuery.watermarks })).toEqual(['w1']);
+
+    // The group's watermark moves on, but its table fails to build: queries the group serves keep
+    // the watermark of the tables they read
+    mockDriver.refreshKeyValues.group_version = 'w2';
+    mockDriver.failQueryPattern = /CREATE TABLE stb_pre_aggregations\.orders_total/;
+    mockDriver.shouldFailQuery = true;
+
+    try {
+      await refresh();
+    } finally {
+      mockDriver.shouldFailQuery = false;
+    }
+    expect(await watermarkOf({
+      preAggregations: rollupQuery.preAggregations,
+      values: liveQuery.sql[1],
+      watermarks: liveQuery.watermarks,
+    })).toEqual(['w1']);
+    expect(await watermarkOf({ values: liveQuery.sql[1], watermarks: liveQuery.watermarks })).toEqual(['w2']);
+
+    await refresh();
+    expect(paramsOf(/CREATE TABLE stb_pre_aggregations\.orders_total/).slice(-1)).toEqual([['w2']]);
+    expect(await watermarkOf({
+      preAggregations: rollupQuery.preAggregations,
+      values: liveQuery.sql[1],
+      watermarks: liveQuery.watermarks,
+    })).toEqual(['w2']);
   });
 
   test('Manual build', async () => {

@@ -631,17 +631,22 @@ calculations][ref-time-shift] with a custom calendar.
 ### `refresh_groups`
 
 The `refresh_groups` parameter defines groups of pre-aggregations that queries
-read at a consistent state: when the group's `refresh_key` changes, a query
-never mixes tables refreshed for the key's previous and new values. A
-pre-aggregation joins a group with its
-[`refresh_group`](/reference/data-modeling/pre-aggregations#refresh_group)
-parameter; pre-aggregations of any cube in the same data source can join it,
-since the group's `refresh_key` runs in each pre-aggregation's data source.
+read at a consistent state: when the group's `watermark` changes, a query
+never mixes tables refreshed for its previous and new values. A cube joins a
+group with its [`refresh_group`](#refresh_group) parameter, and a single
+pre-aggregation with its own
+[`refresh_group`](/reference/data-modeling/pre-aggregations#refresh_group);
+cubes and pre-aggregations of any cube in the same data source can join it,
+since the group's `watermark` runs in their data source.
 
-Each group has a `name` and a `refresh_key`, written as the cube's
-[`refresh_key`](#refresh_key) with `sql` or `every`. A pre-aggregation of the
+Each group has a `name` and a `watermark`: a `sql` query that returns how far
+the source data has got, such as the time of the last finished load, and an
+optional `every` interval for how often it runs, as for a
+[`refresh_key`](#refresh_key). The SQL of the group's cubes can read the
+watermark with [`WATERMARK`][ref-watermark], for example to query a table as of
+that time. A pre-aggregation of the
 group is refreshed when its own refresh key changes, and every partition of
-every pre-aggregation of the group is rebuilt when the group's `refresh_key`
+every pre-aggregation of the group is rebuilt when the group's `watermark`
 changes, including partitions outside an incremental pre-aggregation's
 [`update_window`](/reference/data-modeling/pre-aggregations#update_window).
 After each run of the refresh worker, Cube records which tables the group
@@ -651,15 +656,15 @@ serves in the
 a minute):
 
 - When every partition of every pre-aggregation of the group has been
-  refreshed for the same value of the group's `refresh_key`, queries switch to
+  refreshed for the same value of the group's `watermark`, queries switch to
   all of these tables at once.
-- While the group's `refresh_key` keeps its value, a table rebuilt by its own
+- While the group's `watermark` keeps its value, a table rebuilt by its own
   refresh key is served from the end of the first refresh worker run that
   finds its build finished.
-- Once the group's `refresh_key` changes, queries keep reading the tables
+- Once the group's `watermark` changes, queries keep reading the tables
   recorded for its previous value until the whole group is refreshed.
 
-Choose a group `refresh_key` that changes less often than a refresh of the
+Choose a `watermark` that changes less often than a refresh of the
 whole group takes. If it changes again before every pre-aggregation of the
 group is refreshed for the same value, queries keep reading the tables recorded
 for an older value.
@@ -678,7 +683,7 @@ of query results, with no error: a query over only such partitions returns no
 rows, and a query that also covers recorded partitions returns only their rows.
 This happens to a partition added since the group's tables were last recorded,
 such as a new day or month, until a refresh worker run builds it for the
-group's recorded `refresh_key` value. Once the group's `refresh_key` has
+group's recorded `watermark`. Once the group's `watermark` has
 changed, a new partition is served only after the whole group is refreshed for
 the new value.
 
@@ -697,13 +702,18 @@ refreshed at different times.
 ```yaml title="YAML"
 cubes:
   - name: orders
-    sql_table: orders
+    # Reads the table as of the last finished load
+    sql: >
+      SELECT * FROM lake.orders
+      FOR TIMESTAMP AS OF CAST({WATERMARK} AS timestamp(6) with time zone)
+    refresh_group: nightly_load
     # ...
 
     refresh_groups:
       - name: nightly_load
-        refresh_key:
-          sql: SELECT MAX(finished_at) FROM etl_runs
+        watermark:
+          sql: SELECT CAST(MAX(finished_at) AS varchar) FROM etl_runs
+          every: 5 minutes
 
     pre_aggregations:
       - name: orders_by_day
@@ -711,19 +721,24 @@ cubes:
           - CUBE.count
         time_dimension: CUBE.created_at
         granularity: day
-        refresh_group: nightly_load
 ```
 
 ```javascript title="JavaScript"
 cube(`orders`, {
-  sql_table: `orders`,
+  // Reads the table as of the last finished load
+  sql: `
+    SELECT * FROM lake.orders
+    FOR TIMESTAMP AS OF CAST(${WATERMARK} AS timestamp(6) with time zone)
+  `,
+  refresh_group: `nightly_load`,
   // ...
 
   refresh_groups: [
     {
       name: `nightly_load`,
-      refresh_key: {
-        sql: `SELECT MAX(finished_at) FROM etl_runs`
+      watermark: {
+        sql: `SELECT CAST(MAX(finished_at) AS varchar) FROM etl_runs`,
+        every: `5 minutes`
       }
     }
   ],
@@ -732,14 +747,26 @@ cube(`orders`, {
     orders_by_day: {
       measures: [CUBE.count],
       time_dimension: CUBE.created_at,
-      granularity: `day`,
-      refresh_group: `nightly_load`
+      granularity: `day`
     }
   }
 })
 ```
 
 </CodeGroup>
+
+### `refresh_group`
+
+Puts the cube into a [refresh group](#refresh_groups). Reference a group of
+the same cube by its name, or a group of another cube as
+`cube_name.group_name`. Its `rollup` and `original_sql` pre-aggregations with
+[`scheduled_refresh`](/reference/data-modeling/pre-aggregations#scheduled_refresh)
+join the group, and none of its pre-aggregations can join another group.
+[`WATERMARK`][ref-watermark] in the cube's SQL, and in the SQL of its
+pre-aggregations' refresh keys and build ranges, renders as the group's
+watermark: a pre-aggregation is built for the same watermark its tables are
+versioned with, and a query reads the watermark of the tables the group serves
+it, or the group's current watermark when it reads none of them.
 
 ### `pre_aggregations`
 
@@ -782,6 +809,7 @@ The `access_policy` parameter is used to configure [access policies][ref-ref-dap
 [ref-ref-hierarchies]: /reference/data-modeling/hierarchies
 [ref-ref-segments]: /reference/data-modeling/segments
 [ref-ref-joins]: /reference/data-modeling/joins
+[ref-watermark]: /reference/data-modeling/context-variables#watermark
 [ref-ref-pre-aggs]: /reference/data-modeling/pre-aggregations
 [ref-ref-dap]: /reference/data-modeling/data-access-policies
 [ref-syntax-cube-sql]: /docs/data-modeling/concepts/syntax#cubesql-function

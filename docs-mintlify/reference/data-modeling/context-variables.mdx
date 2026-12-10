@@ -824,6 +824,42 @@ cube(`visitors`, {
 
 </CodeGroup>
 
+## `WATERMARK`
+
+`WATERMARK` holds the watermark of the cube's [refresh group][ref-refresh-group]:
+the value its `watermark` query returned for the data a query reads. Use it in
+the cube's `sql` and `sql_table`, and in the `sql` of its pre-aggregations'
+refresh keys and build ranges, for example to read a table as of the last
+finished load. It's passed as a query parameter, as a string. It's an error in
+a cube without a `refresh_group`, and in the group's own `watermark`.
+
+A pre-aggregation is built with the watermark its tables are versioned with.
+A query reads the watermark of the tables the refresh group serves it, or the
+group's current watermark when it reads none of them.
+
+<CodeGroup>
+
+```yaml title="YAML"
+cubes:
+  - name: orders
+    sql: >
+      SELECT * FROM lake.orders
+      FOR TIMESTAMP AS OF CAST({WATERMARK} AS timestamp(6) with time zone)
+    refresh_group: nightly_load
+```
+
+```javascript title="JavaScript"
+cube(`orders`, {
+  sql: `
+    SELECT * FROM lake.orders
+    FOR TIMESTAMP AS OF CAST(${WATERMARK} AS timestamp(6) with time zone)
+  `,
+  refresh_group: `nightly_load`
+})
+```
+
+</CodeGroup>
+
 ## `COMPILE_CONTEXT`
 
 <Warning>
@@ -935,6 +971,7 @@ cube(`orders`, {
 })
 ```
 
+[ref-refresh-group]: /reference/data-modeling/cube#refresh_group
 [ref-config-ext-ctx]: /reference/configuration/config#extendcontext
 [ref-config-queryrewrite]: /reference/configuration/config#query_rewrite
 [ref-sec-ctx]: /docs/data-modeling/access-control/context

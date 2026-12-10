@@ -2,7 +2,7 @@ import R from 'ramda';
 import crypto from 'crypto';
 import { getEnv, LoggerFn } from '@cubejs-backend/shared';
 
-import { BaseDriver, CreateTableIndex, InlineTable, TableColumn, } from '@cubejs-backend/base-driver';
+import { BaseDriver, CreateTableIndex, InlineTable, QueuePriority, TableColumn, } from '@cubejs-backend/base-driver';
 import type { QueryKeyHash, TableQueryResult } from '@cubejs-backend/base-driver';
 import { CubeStoreDriver } from '@cubejs-backend/cubestore-driver';
 import { LRUCache } from 'lru-cache';
@@ -15,6 +15,14 @@ import { CacheAndQueryDriverType } from './QueryOrchestrator';
 import { PreAggregationPartitionRangeLoader } from './PreAggregationPartitionRangeLoader';
 import { PreAggregationLoader } from './PreAggregationLoader';
 import { PreAggregationLoadCache } from './PreAggregationLoadCache';
+import {
+  hasWatermarkParams,
+  replaceWatermarkParams,
+  replaceWatermarksInQuery,
+  resolveWatermarks,
+  watermarkValueFromResult,
+} from './Watermarks';
+import type { WatermarkQueries, WatermarkValues } from './Watermarks';
 
 /// Name of the inline table containing the lambda rows.
 export const LAMBDA_TABLE_PREFIX = 'lambda';
@@ -326,7 +334,32 @@ export type PreAggregationDescription = {
   createTableIndexes?: CreateTableIndex[];
   outputColumnTypes?: TableColumn[] | null;
   refreshGroup?: RefreshGroupDescription;
+  /** The watermark query of each refresh group whose WATERMARK the SQL reads */
+  watermarks?: WatermarkQueries;
 };
+
+/**
+ * The description with each `WATERMARK` param replaced. The structure version stays the one of
+ * the SQL as written, so a new watermark changes a table's content version, not its structure.
+ */
+export function replaceWatermarksInDescription(
+  preAggregation: PreAggregationDescription,
+  values: WatermarkValues,
+): PreAggregationDescription {
+  const replace = <T extends QueryWithParams | undefined>(query: T) => replaceWatermarksInQuery(query, values);
+  return {
+    ...preAggregation,
+    structureVersionLoadSql: preAggregation.structureVersionLoadSql || preAggregation.loadSql,
+    loadSql: replace(preAggregation.loadSql),
+    sql: replace(preAggregation.sql),
+    previewSql: replace(preAggregation.previewSql),
+    invalidateKeyQueries: preAggregation.invalidateKeyQueries?.map(replace),
+    partitionInvalidateKeyQueries: preAggregation.partitionInvalidateKeyQueries?.map(replace),
+    preAggregationStartEndQueries: preAggregation.preAggregationStartEndQueries &&
+      [replace(preAggregation.preAggregationStartEndQueries[0]), replace(preAggregation.preAggregationStartEndQueries[1])],
+    indexesSql: preAggregation.indexesSql?.map(index => ({ ...index, sql: replace(index.sql) })),
+  };
+}
 
 export const tablesToVersionEntries = (schema: string, tables: TableCacheEntry[]): VersionEntry[] => R.sortBy(
   table => -table.last_updated_at,
@@ -1022,6 +1055,8 @@ export class PreAggregations {
   ): Promise<{
     preAggregationsTablesToTempTables: PreAggTableToTempTable[],
     values: null | string[],
+    /** Set when the query reads WATERMARK: the value of each group's */
+    watermarkValues?: WatermarkValues,
   }> {
     const preAggregations = queryBody.preAggregations || [];
 
@@ -1053,17 +1088,28 @@ export class PreAggregations {
     };
 
     let queryParamsReplacement: string[] | null = null;
+    const waitForRenew = queryBody.cacheMode === 'must-revalidate';
+    // Watermarks of the groups whose snapshot served the query: its own WATERMARK reads them too
+    const servedWatermarks: WatermarkValues = {};
 
     const preAggregationsTablesToTempTablesPromise =
-      preAggregations.map((p: PreAggregationDescription, i) => (preAggregationsTablesToTempTables: PreAggregationTableToTempTable[]) => {
+      preAggregations.map((p: PreAggregationDescription, i) => async (preAggregationsTablesToTempTables: PreAggregationTableToTempTable[]) => {
+        const loadCache = getLoadCacheByDataSource(p.dataSource, p.preAggregationsSchema);
+        // A build reads the watermark its group key, the same query in the same load cache, versions it with
+        const loaded = p.watermarks
+          ? replaceWatermarksInDescription(
+            p,
+            await resolveWatermarks(p.watermarks, loadCache, waitForRenew, QueuePriority.Interactive),
+          )
+          : p;
         const loader = new PreAggregationPartitionRangeLoader(
           () => this.driverFactory(p.dataSource || 'default', true),
           this.logger,
           this.queryCache,
           this,
-          p,
+          loaded,
           preAggregationsTablesToTempTables,
-          getLoadCacheByDataSource(p.dataSource, p.preAggregationsSchema),
+          loadCache,
           {
             maxPartitions: this.options.maxPartitions,
             maxSourceRowLimit: this.options.maxSourceRowLimit,
@@ -1071,7 +1117,7 @@ export class PreAggregations {
             dryRun: queryBody.dryRun,
             // Dependencies (rollupJoin, rollupLambda) come first, the job's target last
             buildsJobTarget: i === preAggregations.length - 1,
-            waitForRenew: queryBody.cacheMode === 'must-revalidate',
+            waitForRenew,
             // TODO workaround to avoid continuous waiting on building pre-aggregation dependencies
             forceBuild: i === preAggregations.length - 1 ? queryBody.forceBuildPreAggregations : false,
             requestId: queryBody.requestId,
@@ -1089,10 +1135,14 @@ export class PreAggregations {
         const servedFromRefreshGroup = p.refreshGroup && !p.expandedPartition && !p.rollupLambdaId && !readsForBuild();
 
         const preAggregationPromise = async () => {
-          const loadResult = (
-            servedFromRefreshGroup &&
-            await this.loadFromRefreshGroupSnapshot(p, getLoadCacheByDataSource(p.dataSource, p.preAggregationsSchema))
-          ) || await loader.loadPreAggregations();
+          const snapshotResult = servedFromRefreshGroup && await this.loadFromRefreshGroupSnapshot(p, loadCache);
+          if (snapshotResult) {
+            const snapshot = await loadCache.getRefreshGroupSnapshot(p);
+            if (snapshot) {
+              servedWatermarks[p.refreshGroup.id] = watermarkValueFromResult(snapshot.refreshKeyValues[0]);
+            }
+          }
+          const loadResult = snapshotResult || await loader.loadPreAggregations();
           const usedPreAggregation = {
             ...loadResult,
             preAggregationId: p.preAggregationId,
@@ -1129,10 +1179,27 @@ export class PreAggregations {
         });
       }).reduce((promise, fn) => promise.then(fn), Promise.resolve<PreAggregationTableToTempTable[]>([]));
 
-    return preAggregationsTablesToTempTablesPromise.then(preAggregationsTablesToTempTables => ({
+    const preAggregationsTablesToTempTables = await preAggregationsTablesToTempTablesPromise;
+
+    let watermarkValues: WatermarkValues | undefined;
+    const values = queryParamsReplacement || queryBody.values;
+    if (queryBody.watermarks || hasWatermarkParams(values)) {
+      // A group whose snapshot served no table of the query reads its current watermark
+      watermarkValues = await resolveWatermarks(
+        queryBody.watermarks,
+        getLoadCacheByDataSource(queryBody.dataSource, preAggregations[0]?.preAggregationsSchema || ''),
+        waitForRenew,
+        QueuePriority.Interactive,
+        servedWatermarks,
+      );
+      queryParamsReplacement = replaceWatermarkParams(values, watermarkValues) || null;
+    }
+
+    return {
       preAggregationsTablesToTempTables,
-      values: queryParamsReplacement
-    }));
+      values: queryParamsReplacement,
+      watermarkValues,
+    };
   }
 
   /**
@@ -1187,7 +1254,8 @@ export class PreAggregations {
       return loadCacheByDataSource[`${dataSource}_${preAggregationSchema}`];
     };
 
-    const expandedPreAggregations: PreAggregationDescription[][] = await Promise.all(preAggregations.map(p => {
+    const expandedPreAggregations: PreAggregationDescription[][] = await Promise.all(preAggregations.map(async p => {
+      const loadCache = getLoadCacheByDataSource(p.dataSource, p.preAggregationsSchema);
       const loader = new PreAggregationPartitionRangeLoader(
         () => this.driverFactory(p.dataSource || 'default', true),
         this.logger,
@@ -1195,7 +1263,7 @@ export class PreAggregations {
         this,
         p,
         [],
-        getLoadCacheByDataSource(p.dataSource, p.preAggregationsSchema),
+        loadCache,
         {
           maxPartitions: this.options.maxPartitions,
           maxSourceRowLimit: this.options.maxSourceRowLimit,
@@ -1203,6 +1271,9 @@ export class PreAggregations {
           requestId: queryBody.requestId,
           externalRefresh: this.externalRefresh,
           compilerCacheFn: queryBody.compilerCacheFn,
+          watermarkValues: p.watermarks && await resolveWatermarks(
+            p.watermarks, loadCache, queryBody.cacheMode === 'must-revalidate', QueuePriority.Interactive
+          ),
         },
       );
 

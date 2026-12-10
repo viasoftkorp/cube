@@ -159,7 +159,11 @@ export type PreAggregationDefinition = PreAggregationDefinitionRollup;
  */
 export type RefreshGroupDefinition = {
   name: string;
-  refreshKey: CubeRefreshKeySqlVariant | CubeRefreshKeyEveryVariant;
+  /** Where the source data has reached: a new value starts a new version of the group */
+  watermark: {
+    sql: (...args: any[]) => string;
+    every?: string;
+  };
 };
 
 export type JoinDefinition = {
@@ -281,6 +285,10 @@ export interface CubeDefinition {
   refreshGroups?: RefreshGroupDefinition[];
   // eslint-disable-next-line camelcase
   refresh_groups?: RefreshGroupDefinition[];
+  /** The cube's refresh group, as `cube.group` or a group name of the cube */
+  refreshGroup?: string;
+  // eslint-disable-next-line camelcase
+  refresh_group?: string;
   accessPolicy?: AccessPolicyDefinition[];
   // eslint-disable-next-line camelcase
   access_policy?: any[];
@@ -345,6 +353,7 @@ export const CONTEXT_SYMBOLS = {
   FILTER_GROUP: 'filterGroup',
   SQL_UTILS: 'sqlUtils',
   QUERY_CONTEXT: 'queryContext',
+  WATERMARK: 'watermark',
 };
 
 export const CURRENT_CUBE_CONSTANTS = ['CUBE', 'TABLE'];
@@ -1734,6 +1743,7 @@ export class CubeSymbols implements TranspilerSymbolResolver, CompilerInterface 
         convertTz: (f: string) => f
       },
       queryContext: CubeSymbols.queryContextUnavailable(),
+      watermark: () => '',
     };
   }
 
@@ -1824,6 +1834,15 @@ export class CubeSymbols implements TranspilerSymbolResolver, CompilerInterface 
     const { sqlResolveFn, contextSymbols, collectJoinHints, depsResolveFn, currResolveIndexFn } = this.resolveSymbolsCallContext || {};
     if (name === 'USER_CONTEXT') {
       throw new Error('Support for USER_CONTEXT was removed, please migrate to SECURITY_CONTEXT.');
+    }
+
+    if (name === 'WATERMARK') {
+      if (contextSymbols && !contextSymbols.watermark) {
+        throw new UserError('WATERMARK is only available in the SQL of cubes and their pre-aggregations');
+      }
+      // Renders as the param standing for the watermark of the cube's refresh group
+      const value = contextSymbols ? contextSymbols.watermark(cubeName) : '';
+      return { toString: () => value, valueOf: () => value, _objectWithResolvedProperties: true };
     }
 
     if (CONTEXT_SYMBOLS[name as keyof typeof CONTEXT_SYMBOLS]) {

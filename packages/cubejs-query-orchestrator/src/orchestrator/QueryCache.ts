@@ -28,6 +28,7 @@ import { LocalCacheDriver } from './LocalCacheDriver';
 import { DriverFactory, DriverFactoryByDataSource } from './DriverFactory';
 import { LambdaQuery, LoadPreAggregationResult, PreAggregationDescription } from './PreAggregations';
 import type { PreAggregationLoadCache } from './PreAggregationLoadCache';
+import type { WatermarkQueries } from './Watermarks';
 import {
   getCacheHash,
   evaluateLocalRefreshKey,
@@ -137,6 +138,8 @@ export type QueryBody = {
   useCsvQuery?: boolean;
   lambdaTypes?: TableStructure;
   lambdaQueries?: Record<string, LambdaQuery>;
+  /** The watermark query of each refresh group whose WATERMARK the query reads, by `cube.group` */
+  watermarks?: WatermarkQueries;
   forceBuildPreAggregations?: boolean;
   orphanedTimeout?: number;
   metadata?: unknown;
