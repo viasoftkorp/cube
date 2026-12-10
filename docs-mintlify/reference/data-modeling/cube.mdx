@@ -649,30 +649,37 @@ and a `timezone` aren't supported here. The SQL of a cube whose own
 cube whose pre-aggregations join the group only through their own
 `refresh_group` can't.
 
-A pre-aggregation of the group is refreshed when its own refresh key changes,
-and every partition of every pre-aggregation of the group is rebuilt when the
-group's `watermark` changes, including partitions outside an incremental
-pre-aggregation's
-[`update_window`](/reference/data-modeling/pre-aggregations#update_window).
-After each run of the refresh worker, Cube records which tables the group
+A pre-aggregation of the group is refreshed when its own refresh key changes.
+The `watermark` works like a parameter: when it changes, the refresh worker
+checks every partition of the group with the new value, and rebuilds only the
+partitions it changes:
+
+- Every partition of a pre-aggregation whose SQL reads
+  [`WATERMARK`][ref-watermark], including partitions outside an incremental
+  pre-aggregation's
+  [`update_window`](/reference/data-modeling/pre-aggregations#update_window).
+- A partition whose refresh key reads `WATERMARK` and returns a new value.
+
+Any other partition is current for the new value as it is. After each run of the refresh worker, Cube records which tables the group
 serves in the
 [cache and queue store](/docs/pre-aggregations/cube-store-architecture#cache-and-queue-store)
 (a run that ends while a build is still in progress records them at most once
 a minute):
 
-- When every partition of every pre-aggregation of the group has been
-  refreshed for the same value of the group's `watermark`, queries switch to
-  all of these tables at once.
+- When every partition of every pre-aggregation of the group is current for
+  the same value of the group's `watermark`, queries switch to all of these
+  tables at once. A new value that rebuilds nothing switches them at the end of
+  the refresh worker run that checks it.
 - While the group's `watermark` keeps its value, a table rebuilt by its own
   refresh key is served from the end of the first refresh worker run that
   finds its build finished.
 - Once the group's `watermark` changes, queries keep reading the tables
-  recorded for its previous value until the whole group is refreshed.
+  recorded for its previous value until every partition is current for the new
+  one.
 
-Choose a `watermark` that changes less often than a refresh of the
-whole group takes. If it changes again before every pre-aggregation of the
-group is refreshed for the same value, queries keep reading the tables recorded
-for an older value.
+Choose a `watermark` that changes less often than the rebuilds it causes take.
+If it changes again before every partition of the group is current for the same
+value, queries keep reading the tables recorded for an older value.
 
 Until the group has been fully refreshed once, queries read the latest tables of
 each of its pre-aggregations as usual, and `WATERMARK` reads the group's current
@@ -690,7 +697,7 @@ and a query that also covers recorded partitions returns only their rows. This
 happens to a partition added since the group's tables were last recorded, such
 as a new day or month, until a refresh worker run builds it for the group's
 recorded `watermark`. Once the group's `watermark` has changed, a new partition
-is served only after the whole group is refreshed for the new value.
+is served only once the whole group is current for the new value.
 
 Cube records one set of tables per group, version of the group (its members and
 their SQL and indexes, and its `watermark`), time zone,

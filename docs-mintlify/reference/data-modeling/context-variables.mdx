@@ -837,12 +837,14 @@ rows. It's an error in a cube without a `refresh_group`, in the cube's own
 `refresh_key`, in the group's own `watermark`, and in the source data a
 `rollup_lambda` with `union_with_source_data` reads.
 
-A pre-aggregation is built with the group's watermark value at the time of the
-build, which its table's version records, so its tables hold the data as of that
-value. A query reads the watermark value of the tables the refresh group serves
-it. A query that reads none of them, such as one on the cube's `sql` alone,
-reads the last value every pre-aggregation of the group was built for, from the
-group's record (see
+A pre-aggregation whose SQL reads `WATERMARK` is built with the group's
+watermark value at the time of the build, which its table's version records, so
+its tables hold the data as of that value and a new value rebuilds them. In a
+refresh key, `WATERMARK` rebuilds the pre-aggregation only when the key returns a
+new value. A query reads the watermark value of the tables the refresh group
+serves it. A query that reads none of them, such as one on the cube's `sql`
+alone, reads the last value every pre-aggregation of the group was current for,
+from the group's record (see
 [`refresh_groups`](/reference/data-modeling/cube#refresh_groups)). It reads the
 group's current watermark value instead until the group finishes its first
 refresh, after a change that starts the group anew until it finishes a refresh
