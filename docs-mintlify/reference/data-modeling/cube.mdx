@@ -642,7 +642,9 @@ since the group's `watermark` runs in their data source.
 Each group has a `name` and a `watermark`. The watermark's `sql` returns how far
 the source data has got, such as the time of the last finished load. Its
 optional `every` sets how often that query runs, as an interval such as `1 hour`
-or `30 minute`; without it, the query runs every 10 seconds. CRON expressions
+or `30 minute`; without it, the query runs every 10 seconds, or every 2 minutes
+on Athena, BigQuery, Databricks, Firebolt, Hive, Pinot, Presto, Snowflake and
+Trino. CRON expressions
 and a `timezone` aren't supported here. The SQL of a cube whose own
 [`refresh_group`](#refresh_group) names the group can read the watermark with
 [`WATERMARK`][ref-watermark], for example to query a table as of that time; a
@@ -684,9 +686,10 @@ value, queries keep reading the tables recorded for an older value.
 Until the group has been fully refreshed once, queries read the latest tables of
 each of its pre-aggregations as usual, and `WATERMARK` reads the group's current
 `watermark`. Adding a pre-aggregation to the group or removing one, or changing
-the SQL or indexes of any of its pre-aggregations or its `watermark`, starts the
-group anew: its previous record is no longer read, so queries read the latest
-tables again until the whole group is refreshed. Queries also read the latest
+the SQL or indexes of any of its pre-aggregations, or the `sql` or `every` of
+its `watermark` (not the value it returns), starts the group anew: its previous
+record is no longer read, so queries read the latest tables again until the
+whole group is refreshed. Queries also read the latest
 tables once the group's record expires: it lasts for
 [`CUBEJS_TOUCH_PRE_AGG_TIMEOUT`](/reference/configuration/environment-variables#cubejs_touch_pre_agg_timeout)
 after the last refresh worker run that checked the whole group without an error.
