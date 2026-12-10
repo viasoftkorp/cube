@@ -219,6 +219,10 @@ cubes:
       expect(a).not.toEqual(b);
       expect(versionOf('a', true)).toEqual(a);
       expect(versionOf('b', false)).toEqual(b);
+      // Each new security context adds an entry, so they are kept in a bounded cache
+      const versionCache = compilers.compiler.compilerCache.getRefreshGroupVersionCacheInstance();
+      expect([...versionCache.values()]).toEqual(expect.arrayContaining([a, b]));
+      expect(versionCache.max).toBeGreaterThan(0);
     });
 
     it('renders in the SQL and refresh keys of a pre-aggregation, which is in the cube\'s group', async () => {

@@ -5721,37 +5721,44 @@ export class BaseQuery {
    * watermark. Its snapshots are kept per version, so a change starts the group anew.
    */
   public refreshGroupVersion(groupPath: string): string {
-    return this.cacheValue(
-      // Kept for the compiled model, so keyed by every option the group's SQL renders differently
-      // with: a model shared by tenants renders each one's security context and schema
-      ['refreshGroupVersion', groupPath, JSON.stringify([
-        this.options.timezone,
-        this.options.contextSymbols,
-        this.options.preAggregationsSchema,
-        this.options.cubeStorePreAggregationsSchema,
-        this.options.useOriginalSqlPreAggregationsInPreAggregation,
-        this.options.localRefreshKey,
-      ])],
-      () => {
-        const group = this.cubeEvaluator.refreshGroupByPath(groupPath);
-        if (!group) {
-          throw new UserError(`Refresh group '${groupPath}' is not defined`);
-        }
-        // A query of its own, so the version doesn't depend on the query that asks for it
-        const query = this.newSubQueryForCube(group.cube, { rowLimit: null, offset: null, preAggregationQuery: true });
-        const members = this.cubeEvaluator.scheduledPreAggregations()
-          .filter(p => p.preAggregation.refreshGroup === groupPath)
-          .sort((a, b) => (a.id < b.id ? -1 : 1))
-          .map(p => [
-            p.id,
-            query.preAggregationQueryForSqlEvaluation(p.cube, p.preAggregation).preAggregationSql(p.cube, p.preAggregation),
-            p.indexesReferences,
-          ]);
-        return crypto.createHash('md5')
-          .update(JSON.stringify([members, this.refreshGroupInvalidateKeyQueries(groupPath)]))
-          .digest('hex');
-      },
-    );
+    // Kept for the compiled model, so keyed by every option the group's SQL renders differently
+    // with: a model shared by tenants renders each one's security context and schema
+    const key = crypto.createHash('md5').update(JSON.stringify([
+      groupPath,
+      this.options.timezone,
+      this.options.contextSymbols,
+      this.options.preAggregationsSchema,
+      this.options.cubeStorePreAggregationsSchema,
+      this.options.useOriginalSqlPreAggregationsInPreAggregation,
+      this.options.localRefreshKey,
+    ])).digest('hex');
+    const cache = this.compilerCache.getRefreshGroupVersionCacheInstance();
+    let version = cache.get(key);
+    if (version === undefined) {
+      version = this.renderRefreshGroupVersion(groupPath);
+      cache.set(key, version);
+    }
+    return version;
+  }
+
+  protected renderRefreshGroupVersion(groupPath: string): string {
+    const group = this.cubeEvaluator.refreshGroupByPath(groupPath);
+    if (!group) {
+      throw new UserError(`Refresh group '${groupPath}' is not defined`);
+    }
+    // A query of its own, so the version doesn't depend on the query that asks for it
+    const query = this.newSubQueryForCube(group.cube, { rowLimit: null, offset: null, preAggregationQuery: true });
+    const members = this.cubeEvaluator.scheduledPreAggregations()
+      .filter(p => p.preAggregation.refreshGroup === groupPath)
+      .sort((a, b) => (a.id < b.id ? -1 : 1))
+      .map(p => [
+        p.id,
+        query.preAggregationQueryForSqlEvaluation(p.cube, p.preAggregation).preAggregationSql(p.cube, p.preAggregation),
+        p.indexesReferences,
+      ]);
+    return crypto.createHash('md5')
+      .update(JSON.stringify([members, this.refreshGroupInvalidateKeyQueries(groupPath)]))
+      .digest('hex');
   }
 
   /**
