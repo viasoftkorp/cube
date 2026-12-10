@@ -632,10 +632,8 @@ export class PreAggregations {
   }
 
   /**
-   * Records the tables a refresh group serves. Nothing is built: each partition is checked as a
-   * dry-run job would be, with the group's watermark as of the check. A partition whose own
-   * refresh keys still call for its table is current with that watermark, whether its SQL reads
-   * it or not, so a new watermark that changes none of them moves the snapshot at once.
+   * A partition whose own refresh keys still call for its table is current with the group's
+   * watermark as of the check, so a new watermark that changes no table moves the snapshot at once.
    */
   public async updateRefreshGroupSnapshot(
     members: RefreshGroupMember[],
@@ -725,8 +723,9 @@ export class PreAggregations {
                 : sameStructure && previous.partitions.find(p => p.tableName === tableName)
             ));
             if (!sameStructure && !current.every(Boolean)) {
-              // A new structure enters the snapshot once every partition is built. Until then the
-              // previous structure's entry stays, which can't serve it, so queries load as usual.
+              // A model change starts a new snapshot, as the key has the group's version. This is a
+              // structure change the version doesn't see, such as output column types: it enters
+              // once every partition is built, and until then queries load it as usual.
               return previous ? [[preAggregation.tableName, previous]] : [];
             }
             return [[preAggregation.tableName, { structureVersion, partitions: current.filter(Boolean) }]];
