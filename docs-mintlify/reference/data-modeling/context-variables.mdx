@@ -843,9 +843,10 @@ value. A query reads the watermark value of the tables the refresh group serves
 it. A query that reads none of them, such as one on the cube's `sql` alone,
 reads the last value every pre-aggregation of the group was built for, from the
 group's record (see
-[`refresh_groups`](/reference/data-modeling/cube#refresh_groups)). Until the
-group finishes its first refresh, and after a change that starts the group anew
-until it finishes a refresh again, it reads the group's current watermark value.
+[`refresh_groups`](/reference/data-modeling/cube#refresh_groups)). It reads the
+group's current watermark value instead until the group finishes its first
+refresh, after a change that starts the group anew until it finishes a refresh
+again, and once the group's record expires.
 
 <CodeGroup>
 
