@@ -759,12 +759,8 @@ export class PreAggregations {
   ): Promise<WatermarkValues> {
     let values = known;
     if (this.externalRefresh && !queryBody.isJob) {
-      const missing = Object.entries(queries || {}).filter(([groupId]) => !(groupId in values));
-      const cached = await Promise.all(missing.map(async ([groupId, query]) => [groupId, await loadCache.cachedKeyQueryResult(query)] as const));
-      values = {
-        ...values,
-        ...Object.fromEntries(cached.filter(([, result]) => result !== undefined).map(([groupId, result]) => [groupId, watermarkValueFromResult(result)])),
-      };
+      const missing = Object.fromEntries(Object.entries(queries || {}).filter(([groupId]) => !(groupId in values)));
+      values = { ...values, ...await PreAggregations.cachedWatermarkValues(missing, query => loadCache.cachedKeyQueryResult(query)) };
     }
     return resolveWatermarks(queries, loadCache, queryBody.cacheMode === 'must-revalidate', QueuePriority.Interactive, values);
   }
@@ -1277,16 +1273,22 @@ export class PreAggregations {
    * isn't cached yet.
    */
   protected async cachedWatermarks(queries: WatermarkQueries, dataSource: string): Promise<WatermarkValues | undefined> {
-    const values: WatermarkValues = {};
+    const values = await PreAggregations.cachedWatermarkValues(queries, query => this.queryCache.cachedRefreshKeyResult(query, dataSource));
+    return Object.keys(queries).every(groupId => groupId in values) ? values : undefined;
+  }
 
-    for (const [groupId, query] of Object.entries(queries)) {
-      const result = await this.queryCache.cachedRefreshKeyResult(query, dataSource);
-      if (result === undefined) {
-        return undefined;
-      }
-      values[groupId] = watermarkValueFromResult(result);
-    }
-    return values;
+  /**
+   * The watermarks of `queries` whose results `cached` holds, without running a query. A query
+   * and a build range check must read a cached watermark the same way to agree on its value.
+   */
+  protected static async cachedWatermarkValues(
+    queries: WatermarkQueries,
+    cached: (query: QueryWithParams) => Promise<unknown | undefined>,
+  ): Promise<WatermarkValues> {
+    const results = await Promise.all(Object.entries(queries).map(async ([groupId, query]) => [groupId, await cached(query)] as const));
+    return Object.fromEntries(results
+      .filter(([, result]) => result !== undefined)
+      .map(([groupId, result]) => [groupId, watermarkValueFromResult(result)]));
   }
 
   /**
