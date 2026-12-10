@@ -503,6 +503,16 @@ class MockDriver extends BaseDriver {
       this.queryAttempts++;
     }
 
+    // Each part in order, without a regular expression that could backtrack on a long query
+    const contains = (...parts: string[]) => {
+      let from = 0;
+      return parts.every(part => {
+        const index = query.indexOf(part, from);
+        from = index + part.length;
+        return index !== -1;
+      });
+    };
+
     let promise: any = Promise.resolve([query]);
     const delay = this.queryDelay + (this.slowQueryPattern && query.match(this.slowQueryPattern) ? this.slowQueryDelay : 0);
     promise = promise.then((res: unknown) => new Promise(resolve => setTimeout(() => resolve(res), delay)));
@@ -524,11 +534,11 @@ class MockDriver extends BaseDriver {
       });
     }
 
-    if (query.match(/min\(.*timestamp.*foo/)) {
+    if (contains('min(', 'timestamp', 'foo')) {
       promise = promise.then(() => [{ min: '2020-12-27T00:00:00.000' }]);
     }
 
-    if (query.match(/max\(.*timestamp.*/)) {
+    if (contains('max(', 'timestamp')) {
       promise = promise.then(() => [{ max: '2020-12-31T01:00:00.000' }]);
     }
 
@@ -536,11 +546,11 @@ class MockDriver extends BaseDriver {
       promise = promise.then(() => [{ min: '2020-10-15T00:00:00.000' }]);
     }
 
-    if (query.match(/min\(.*timestamp.*bar/)) {
+    if (contains('min(', 'timestamp', 'bar')) {
       promise = promise.then(() => [{ min: '2020-12-29T00:00:00.000' }]);
     }
 
-    if (query.match(/max\(.*timestamp.*bar/)) {
+    if (contains('max(', 'timestamp', 'bar')) {
       promise = promise.then(() => [{ max: '2020-12-31T01:00:00.000' }]);
     }
 
