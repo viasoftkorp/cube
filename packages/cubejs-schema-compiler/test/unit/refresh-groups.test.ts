@@ -284,6 +284,12 @@ cubes:
         expressionParams: [forged],
         timezone: 'UTC',
       })).toThrow("A query value can't start with '__cube_watermark__:'");
+      // SECURITY_CONTEXT renders params too, and an auth hook can copy a request value into it
+      expect(() => compilers.createQuery(PostgresQuery, {
+        measures: ['orders.count'],
+        contextSymbols: { securityContext: { tenant: forged } },
+        timezone: 'UTC',
+      })).toThrow("A query value can't start with '__cube_watermark__:'");
     });
 
     it('versions a rollup of another cube with the watermark of a grouped cube it joins', async () => {

@@ -336,7 +336,7 @@ export class BaseQuery {
 
     this.orderHashToString = this.orderHashToString.bind(this);
     this.defaultOrder = this.defaultOrder.bind(this);
-    BaseQuery.assertNoWatermarkParams([this.options.filters, this.options.expressionParams]);
+    BaseQuery.assertNoWatermarkParams([this.options.filters, this.options.expressionParams, this.options.contextSymbols]);
     this.paramAllocator = this.options.paramAllocator || this.newParamAllocator(this.options.expressionParams);
     this.initFromOptions();
   }
