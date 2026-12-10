@@ -150,7 +150,6 @@ cubes:
       expect(sql).toMatch(/FOR TIMESTAMP AS OF \$1/);
       expect(params).toEqual(['__cube_watermark__:orders.etl']);
       expect(query.watermarkQueries(params)).toEqual({ 'orders.etl': groupKeyQuery });
-
     });
 
     it('renders in the SQL and refresh keys of a pre-aggregation, which is in the cube\'s group', async () => {
