@@ -240,8 +240,7 @@ export class PreAggregationLoadCache {
     if (this.queryResults[memoKey]) {
       return this.queryResults[memoKey];
     }
-    const entry = await this.queryCache.getCacheDriver().get<{ result: unknown }>(memoKey);
-    return entry ? entry.result : undefined;
+    return this.queryCache.cachedRefreshKeyResult(sqlQuery, this.dataSource);
   }
 
   public hasKeyQueryResult(keyQuery: QueryWithParams) {

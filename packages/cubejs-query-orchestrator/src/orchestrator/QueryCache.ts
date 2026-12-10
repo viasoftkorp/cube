@@ -572,6 +572,14 @@ export class QueryCache {
     return this.queryCacheKey(QueryCache.refreshKeyIdentity(sqlQuery, dataSource));
   }
 
+  /**
+   * The refresh key's result the cache driver holds, without running its query.
+   */
+  public async cachedRefreshKeyResult(sqlQuery: QueryWithParams, dataSource: string): Promise<unknown | undefined> {
+    const entry = await this.cacheDriver.get<{ result: unknown }>(this.refreshKeyCacheKey(sqlQuery, dataSource));
+    return entry ? entry.result : undefined;
+  }
+
   public hasMemoryCacheEntry(redisKey: string): boolean {
     return this.memoryCache.has(redisKey);
   }

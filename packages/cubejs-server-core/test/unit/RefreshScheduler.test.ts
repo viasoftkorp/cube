@@ -1187,8 +1187,14 @@ cubes:
       ...body,
     })).values;
 
-    // A query that reads no table of the group reads its current watermark
-    expect(await watermarkOf({ values: liveQuery.sql[1], watermarks: liveQuery.watermarks })).toEqual(['w1']);
+    // A query that reads no table of the group reads the group's snapshot its tables would be served from
+    expect(liveQuery.watermarkScope).toEqual({
+      timezone: 'UTC',
+      preAggregationsSchema: 'stb_pre_aggregations',
+      refreshGroupVersions: { 'Orders.etl': rollupQuery.preAggregations[0].refreshGroup.version },
+    });
+    const live = { values: liveQuery.sql[1], watermarks: liveQuery.watermarks, watermarkScope: liveQuery.watermarkScope };
+    expect(await watermarkOf(live)).toEqual(['w1']);
 
     // The group's watermark moves on, but its table fails to build: queries the group serves keep
     // the watermark of the tables they read
@@ -1206,7 +1212,8 @@ cubes:
       values: liveQuery.sql[1],
       watermarks: liveQuery.watermarks,
     })).toEqual(['w1']);
-    expect(await watermarkOf({ values: liveQuery.sql[1], watermarks: liveQuery.watermarks })).toEqual(['w2']);
+    // ...and so does a query that reads none of them: the watermark the group last finished a refresh with
+    expect(await watermarkOf(live)).toEqual(['w1']);
 
     await refresh();
     expect(paramsOf(/CREATE TABLE stb_pre_aggregations\.orders_total/).slice(-1)).toEqual([['w2']]);
@@ -1215,6 +1222,7 @@ cubes:
       values: liveQuery.sql[1],
       watermarks: liveQuery.watermarks,
     })).toEqual(['w2']);
+    expect(await watermarkOf(live)).toEqual(['w2']);
   });
 
   test('Manual build', async () => {

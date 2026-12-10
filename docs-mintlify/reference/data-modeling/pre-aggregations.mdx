@@ -1436,15 +1436,15 @@ cube(`orders`, {
 ### `refresh_group`
 
 Puts the pre-aggregation into a [refresh group][ref-cube-refresh-groups]:
-queries read the tables that every pre-aggregation of the group had for the
-same value of the group's `watermark`. A `rollup` or `original_sql`
-pre-aggregation with `scheduled_refresh` in a cube with a
+queries read the tables that every pre-aggregation of the group had for the same
+value of the group's `watermark`. A `rollup` or `original_sql` pre-aggregation
+with `scheduled_refresh` in a cube with a
 [`refresh_group`][ref-cube-refresh-group] is in that group without this
-parameter; the cube's other pre-aggregations stay out of it. Reference a group of the same cube by its name, or a group of
-another cube as `cube_name.group_name`. A cube that
-[extends][ref-cube-extends] another inherits its refresh groups, so a
-pre-aggregation it inherits with a group name alone joins the extending cube's
-group of that name.
+parameter; the cube's other pre-aggregations stay out of it. Reference a group
+of the same cube by its name, or a group of another cube as
+`cube_name.group_name`. A cube that [extends][ref-cube-extends] another inherits
+its refresh groups, so a pre-aggregation it inherits with a group name alone
+joins the extending cube's group of that name.
 
 Only `rollup` and `original_sql` pre-aggregations with
 [`scheduled_refresh`][self-scheduled-refresh] can join a refresh group.

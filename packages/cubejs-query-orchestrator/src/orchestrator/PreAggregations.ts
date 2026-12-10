@@ -1255,10 +1255,6 @@ export class PreAggregations {
   }
 
   /**
-   * Determines whether range queries for the preAggregations from the
-   * queryBody were cached or not.
-   */
-  /**
    * The watermarks the refresh worker cached, without running their queries: `undefined` when one
    * isn't cached yet.
    */
@@ -1266,15 +1262,19 @@ export class PreAggregations {
     const values: WatermarkValues = {};
 
     for (const [groupId, query] of Object.entries(queries)) {
-      const entry = await this.queryCache.getCacheDriver().get<{ result: unknown }>(this.queryCache.refreshKeyCacheKey(query, dataSource));
-      if (!entry) {
+      const result = await this.queryCache.cachedRefreshKeyResult(query, dataSource);
+      if (result === undefined) {
         return undefined;
       }
-      values[groupId] = watermarkValueFromResult(entry.result);
+      values[groupId] = watermarkValueFromResult(result);
     }
     return values;
   }
 
+  /**
+   * Determines whether range queries for the preAggregations from the
+   * queryBody were cached or not.
+   */
   public async checkPartitionsBuildRangeCache(queryBody: QueryBody) {
     const preAggregations = queryBody.preAggregations || [];
     return Promise.all(

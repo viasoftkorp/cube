@@ -833,20 +833,18 @@ a query reads. Use it in the cube's `sql` and `sql_table`, and in the `sql` of
 its pre-aggregations' refresh keys and build ranges, for example to read a table
 as of the last finished load. It's passed as a query parameter that holds the
 value as a string, or `NULL` when the `watermark` query returns `NULL` or no
-rows. It's an error in
-a cube without a `refresh_group`, in the cube's own `refresh_key`, in the
-group's own `watermark`, and in the source data a `rollup_lambda` with
-`union_with_source_data` reads.
+rows. It's an error in a cube without a `refresh_group`, in the cube's own
+`refresh_key`, in the group's own `watermark`, and in the source data a
+`rollup_lambda` with `union_with_source_data` reads.
 
 A pre-aggregation is built with the group's watermark value at the time of the
 build, which its table's version records, so its tables hold the data as of that
 value. A query reads the watermark value of the tables the refresh group serves
 it. A query that reads none of them, such as one on the cube's `sql` alone,
-reads the value the group last finished a refresh with, from the group's
-record for the query's time zone: once every pre-aggregation of the group is
-built for it. Until the group finishes its first refresh, and after a change to
-its SQL until it finishes a refresh again, it reads the group's current
-watermark value.
+reads the value the group last finished a refresh with, from the group's record
+for the query's time zone: once every pre-aggregation of the group is built for
+it. Until the group finishes its first refresh, and after a change to its SQL
+until it finishes a refresh again, it reads the group's current watermark value.
 
 <CodeGroup>
 
