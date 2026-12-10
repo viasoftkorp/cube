@@ -833,8 +833,9 @@ refresh keys and build ranges, for example to read a table as of the last
 finished load. It's passed as a query parameter, as a string. It's an error in
 a cube without a `refresh_group`, and in the group's own `watermark`.
 
-A pre-aggregation is built with the watermark value that triggered its
-rebuild, so its tables hold the data as of that value. A query reads the
+A pre-aggregation is built with the group's watermark value at the time of
+the build, which its table's version records, so its tables hold the data as
+of that value. A query reads the
 watermark value of the tables the refresh group serves it, or the group's
 current watermark value when it reads none of them.
 
@@ -847,6 +848,10 @@ cubes:
       SELECT * FROM lake.orders
       FOR TIMESTAMP AS OF CAST({WATERMARK} AS timestamp(6) with time zone)
     refresh_group: nightly_load
+    refresh_groups:
+      - name: nightly_load
+        watermark:
+          sql: SELECT CAST(MAX(finished_at) AS varchar) FROM etl_runs
 ```
 
 ```javascript title="JavaScript"
@@ -855,7 +860,15 @@ cube(`orders`, {
     SELECT * FROM lake.orders
     FOR TIMESTAMP AS OF CAST(${WATERMARK} AS timestamp(6) with time zone)
   `,
-  refresh_group: `nightly_load`
+  refresh_group: `nightly_load`,
+  refresh_groups: [
+    {
+      name: `nightly_load`,
+      watermark: {
+        sql: `SELECT CAST(MAX(finished_at) AS varchar) FROM etl_runs`
+      }
+    }
+  ]
 })
 ```
 

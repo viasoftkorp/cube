@@ -2817,6 +2817,8 @@ class ApiGateway {
             sqlQueries[0].preAggregations,
             request.preAggregations,
           ),
+          // ...and so do the watermarks of the refresh groups the others read
+          watermarks: Object.assign({}, ...sqlQueries.map(q => q.watermarks || {})),
         };
 
         if (request.streaming) {

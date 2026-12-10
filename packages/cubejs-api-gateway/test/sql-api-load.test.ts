@@ -375,6 +375,38 @@ describe('sqlApiLoad over source database pre-aggregations', () => {
   });
 });
 
+describe('sqlApiLoad watermarks', () => {
+  // The pushed-down SQL can be built over cube queries of several refresh groups,
+  // and its WATERMARK params read each group's watermark
+  test('sqlQuery carries the watermarks of every cube query it is built over', async () => {
+    const watermarks = [
+      { 'orders.etl': ['SELECT max(loaded_at) FROM loads', []] },
+      { 'returns.etl': ['SELECT max(loaded_at) FROM returns_loads', []] },
+    ];
+    let call = 0;
+    const compilerApiWithWatermarks = jest.fn().mockImplementation(async (...args: any[]) => {
+      const api = await (compilerApi as any)(...args);
+      return {
+        ...api,
+        async getSql(...sqlArgs: any[]) {
+          return { ...(await api.getSql(...sqlArgs)), watermarks: watermarks[call++] };
+        },
+      };
+    });
+    const adapterApi = new FreshnessAdapterApiMock();
+
+    await sqlApiLoad(
+      adapterApi,
+      ['SELECT * FROM orders JOIN returns', []],
+      false,
+      { query: [0, 1].map(() => ({ measures: ['Foo.bar'], timeDimensions: [{ dimension: 'Foo.time', granularity: 'day' }] })) },
+      compilerApiWithWatermarks,
+    );
+
+    expect(adapterApi.executedQueries[0].watermarks).toEqual({ ...watermarks[0], ...watermarks[1] });
+  });
+});
+
 describe('preAggregationMatch', () => {
   // cubesql asks which cube queries a Cube Store rollup would serve before it plans
   // SQL over them; the answer is `external` of a match-only compile of each query

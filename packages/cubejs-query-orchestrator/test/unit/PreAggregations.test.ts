@@ -10,7 +10,7 @@ import {
 import crypto from 'crypto';
 import type { DownloadTableData, TableStructure } from '@cubejs-backend/base-driver';
 
-import { PreAggregationLoadCache, PreAggregationLoader, PreAggregationPartitionRangeLoader, PreAggregations, QueryCache, QueryCacheOptions, LocalCacheDriver, version, type DriverFactory, type LambdaQuery, type LoadPreAggregationResult, type RefreshGroupSnapshot, type VersionEntriesObj, getStructureVersion, type PreAggregationDescription, type PreAggregationsOptions, type PreAggregationTableToTempTable, type QueryBody, type QueryWithParams, type PreAggsPartitionRangeLoaderOpts, type PreAggregationLoaderOptions, type RefreshClient } from '../../src';
+import { PreAggregationLoadCache, PreAggregationLoader, PreAggregationPartitionRangeLoader, PreAggregations, QueryCache, QueryCacheOptions, LocalCacheDriver, version, type DriverFactory, type LambdaQuery, type LoadPreAggregationResult, type RefreshGroupSnapshot, type VersionEntriesObj, getStructureVersion, type PreAggregationDescription, type PreAggregationsOptions, type PreAggregationTableToTempTable, type QueryBody, type QueryWithParams, type PreAggsPartitionRangeLoaderOpts, type PreAggregationLoaderOptions, type RefreshClient, type WatermarkQueries, type WatermarkValues } from '../../src';
 import { evaluateLocalRefreshKey } from '../../src/orchestrator/utils';
 import { asDriver, partialMock, unusedDriverFactory } from './mocks';
 
@@ -2207,6 +2207,15 @@ describe('PreAggregations', () => {
       ): Promise<LoadPreAggregationResult | null> {
         return super.loadFromRefreshGroupSnapshot(preAggregation, loadCache);
       }
+
+      public async resolveWatermarks(
+        queries: WatermarkQueries | undefined,
+        loadCache: PreAggregationLoadCache,
+        queryBody: QueryBody,
+        known: WatermarkValues,
+      ): Promise<WatermarkValues> {
+        return super.resolveWatermarks(queries, loadCache, queryBody, known);
+      }
     }
 
     class TestLoadCache extends PreAggregationLoadCache {
@@ -2326,6 +2335,46 @@ describe('PreAggregations', () => {
         expect(loadFromSnapshot).not.toHaveBeenCalled();
         expect(load).toHaveBeenCalledTimes(3);
       } finally {
+        loadFromSnapshot.mockRestore();
+        load.mockRestore();
+      }
+    });
+
+    test('builds a pre-aggregation with the current watermark while another one of the group is served from the snapshot', async () => {
+      const watermarks = { 'orders.etl': ['SELECT max(loaded_at) FROM loads', []] as QueryWithParams };
+      const served = description({ watermarks });
+      const built = description({
+        tableName: 'stb_pre_aggregations.orders_total',
+        partitionGranularity: undefined,
+        loadSql: ['CREATE TABLE stb_pre_aggregations.orders_total AS SELECT ?', [watermarkParam('orders.etl')]],
+        watermarks,
+      });
+      const resolve = jest.spyOn(preAggregations, 'resolveWatermarks')
+        .mockImplementation(async (_queries, _loadCache, _queryBody, known) => ({ 'orders.etl': 'new', ...known }));
+      const loadFromSnapshot = jest.spyOn(preAggregations, 'loadFromRefreshGroupSnapshot').mockImplementation(async p => (
+        p.tableName === served.tableName
+          ? { targetTableName: target(months[0]), refreshKeyValues: [], lastUpdatedAt: 1, buildRangeEnd: '' }
+          : null
+      ));
+      const loadedSql: QueryWithParams[] = [];
+      const load = jest.spyOn(PreAggregationPartitionRangeLoader.prototype, 'loadPreAggregations').mockImplementation(function (this: { preAggregation: PreAggregationDescription }) {
+        loadedSql.push(this.preAggregation.loadSql);
+        return Promise.resolve({ targetTableName: 'loaded', refreshKeyValues: [], lastUpdatedAt: 1, buildRangeEnd: '' });
+      });
+
+      try {
+        const { values } = await preAggregations.loadAllPreAggregationsIfNeeded({
+          preAggregations: [served, built],
+          values: [watermarkParam('orders.etl')],
+          watermarks,
+          requestId: 'mixed',
+        });
+        // The served watermark never reaches a description that builds: its version comes from the current one
+        expect(loadedSql).toEqual([['CREATE TABLE stb_pre_aggregations.orders_total AS SELECT ?', ['new']]]);
+        // The query reads the watermark of the tables the snapshot serves it
+        expect(values).toEqual(['1']);
+      } finally {
+        resolve.mockRestore();
         loadFromSnapshot.mockRestore();
         load.mockRestore();
       }

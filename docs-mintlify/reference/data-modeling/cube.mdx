@@ -642,8 +642,8 @@ since the group's `watermark` runs in their data source.
 Each group has a `name` and a `watermark`. The watermark's `sql` returns how far
 the source data has got, such as the time of the last finished load. Its
 optional `every` sets how often that query runs, as an interval such as
-`1 hour` or `30 minute`; CRON expressions and a `timezone` aren't supported
-here. The SQL of the group's cubes can read the watermark with
+`1 hour` or `30 minute`; without it, the query runs every 10 seconds. CRON
+expressions and a `timezone` aren't supported here. The SQL of the group's cubes can read the watermark with
 [`WATERMARK`][ref-watermark], for example to query a table as of that time.
 
 A pre-aggregation of the group is refreshed when its own refresh key changes,

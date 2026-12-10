@@ -1133,9 +1133,13 @@ export class PreAggregations {
           }
         }
 
-        // A build reads the watermark its group key, the same query in the same load cache, versions it with
+        // A build reads the watermark its group key, the same query in the same load cache, versions it with,
+        // so only a pre-aggregation the snapshot serves, which builds nothing, reads the served watermarks
         const loaded = p.watermarks
-          ? replaceWatermarksInDescription(p, await this.resolveWatermarks(p.watermarks, loadCache, queryBody, servedWatermarks))
+          ? replaceWatermarksInDescription(
+            p,
+            await this.resolveWatermarks(p.watermarks, loadCache, queryBody, snapshotResult ? servedWatermarks : {}),
+          )
           : p;
         const loader = new PreAggregationPartitionRangeLoader(
           () => this.driverFactory(p.dataSource || 'default', true),

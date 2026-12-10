@@ -1467,6 +1467,7 @@ cubes:
           - CUBE.count
         time_dimension: CUBE.created_at
         granularity: day
+        # nightly_load is defined in the orders cube, see refresh_groups
         refresh_group: orders.nightly_load
 ```
 
@@ -1479,6 +1480,7 @@ cube(`returns`, {
       measures: [CUBE.count],
       time_dimension: CUBE.created_at,
       granularity: `day`,
+      // nightly_load is defined in the orders cube, see refresh_groups
       refresh_group: `orders.nightly_load`
     }
   }
