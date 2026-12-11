@@ -2060,8 +2060,30 @@ describe('API Gateway', () => {
             { requestId: 'request-id' },
             Object.keys(jobs),
           );
+          // The update runs after the response
+          await new Promise(resolve => setImmediate(resolve));
           return { response, update: refreshScheduler.updateRefreshGroupSnapshotsAfterJobs };
         };
+
+        test('are recorded after the response, which doesn\'t wait for them', async () => {
+          const apiGateway = Object.create(ApiGateway.prototype);
+          let finishUpdate: () => void = () => undefined;
+          apiGateway.refreshScheduler = () => ({
+            getCachedBuildJobs: async () => [{ job: jobFor({ status: 'posted' }), token: 'building' }],
+            updateRefreshGroupSnapshotsAfterJobs: () => new Promise<void>(resolve => {
+              finishUpdate = resolve;
+            }),
+          });
+          apiGateway.getAdapterApi = async () => ({
+            getPreAggregationQueueStates: async () => [],
+            isPartitionExist: async () => [true, 'done'],
+          });
+          apiGateway.getCompilerApi = async () => groupedCompiler;
+
+          const [item] = await (apiGateway as any).preAggregationsJobsGET({}, { requestId: 'request-id' }, ['building']);
+          expect(item.status).toEqual('done');
+          finishUpdate();
+        });
 
         test('are recorded once every job of the request has finished', async () => {
           const { update } = await statuses({

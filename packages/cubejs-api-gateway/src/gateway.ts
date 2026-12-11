@@ -1497,7 +1497,8 @@ class ApiGateway {
     );
 
     if (finishedNow && response.every(({ status }) => isFinishedJobStatus(status))) {
-      await this.updateRefreshGroupsOfJobs(doneJobs);
+      // Not awaited: it doesn't change the statuses, and checking a whole group takes a while
+      this.updateRefreshGroupsOfJobs(doneJobs);
     }
 
     if (resType === 'object') {
@@ -1515,7 +1516,7 @@ class ApiGateway {
 
   /**
    * Records the tables of the refresh groups of finished jobs' pre-aggregations, as a refresh
-   * worker does after each pass: a deployment can build them through jobs alone.
+   * worker does after each pass: a deployment can build them through jobs alone. Logs errors.
    */
   protected async updateRefreshGroupsOfJobs(doneJobs: { ctx: RequestContext, job: PreAggJob }[]) {
     const byContext = new Map<string, { ctx: RequestContext, jobs: PreAggJob[] }>();

@@ -723,9 +723,8 @@ export class PreAggregations {
                 : sameStructure && previous.partitions.find(p => p.tableName === tableName)
             ));
             if (!sameStructure && !current.every(Boolean)) {
-              // A model change starts a new snapshot, as the key has the group's version. This is a
-              // structure change the version doesn't see, such as output column types: it enters
-              // once every partition is built, and until then queries load it as usual.
+              // A structure change the group's version misses, such as output column types: it
+              // enters once every partition is built, and until then queries load it as usual
               return previous ? [[preAggregation.tableName, previous]] : [];
             }
             return [[preAggregation.tableName, { structureVersion, partitions: current.filter(Boolean) }]];
