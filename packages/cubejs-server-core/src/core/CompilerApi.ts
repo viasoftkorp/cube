@@ -491,7 +491,7 @@ export class CompilerApi {
         cacheKeyQueries: sqlGenerator.cacheKeyQueries(),
         preAggregations: sqlGenerator.preAggregations.preAggregationsDescription(),
         watermarks,
-        watermarkScope: watermarks && sqlGenerator.watermarkScope(Object.keys(watermarks)),
+        watermarkScope: watermarks && sqlGenerator.watermarkScope(),
         dataSource: sqlGenerator.dataSource,
         aliasNameToMember: sqlGenerator.aliasNameToMember,
         rollupMatchResults: includeDebugInfo ?

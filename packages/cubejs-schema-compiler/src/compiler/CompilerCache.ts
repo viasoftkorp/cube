@@ -10,10 +10,6 @@ export class CompilerCache extends QueryCache {
   // the member arrays and the members it hides; the count bound caps it at 64 such copies
   protected readonly visibilityCache: LRUCache<string, any>;
 
-  // Refresh group versions, keyed by request options that include the security context: bounded,
-  // as every new token would add an entry
-  protected readonly refreshGroupVersionCache: LRUCache<string, string>;
-
   public constructor(
     { maxQueryCacheSize, maxQueryCacheAge }: { maxQueryCacheSize?: number; maxQueryCacheAge?: number }
   ) {
@@ -35,12 +31,6 @@ export class CompilerCache extends QueryCache {
       ttl: 1000 * 60 * 5, // 5 minutes, renewed while the set of policies is in use
       updateAgeOnGet: true,
     });
-
-    this.refreshGroupVersionCache = new LRUCache({
-      max: 10000,
-      ttl: 1000 * 60 * 10,
-      updateAgeOnGet: true,
-    });
   }
 
   public getRbacCacheInstance(): LRUCache<string, any> {
@@ -49,10 +39,6 @@ export class CompilerCache extends QueryCache {
 
   public getVisibilityCacheInstance(): LRUCache<string, any> {
     return this.visibilityCache;
-  }
-
-  public getRefreshGroupVersionCacheInstance(): LRUCache<string, string> {
-    return this.refreshGroupVersionCache;
   }
 
   public getQueryCache(key: unknown): QueryCache {

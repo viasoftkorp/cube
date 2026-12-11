@@ -21,6 +21,4 @@ export const watermarkParamGroup = (value: unknown): string | undefined => (
 export type WatermarkScope = {
   timezone?: string,
   preAggregationsSchema: string,
-  /** By `cube.group`: a group's snapshots are kept per version of its pre-aggregations' SQL */
-  refreshGroupVersions: Record<string, string>,
 };

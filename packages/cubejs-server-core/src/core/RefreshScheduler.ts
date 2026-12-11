@@ -892,7 +892,7 @@ export class RefreshScheduler {
 
       const orchestratorApi = await this.serverCore.getOrchestratorApi(context);
       const preAggregations = orchestratorApi.getQueryOrchestrator().getPreAggregations();
-      const membersBySnapshot: Record<string, RefreshGroupMember[]> = {};
+      const membersByGroup: Record<string, RefreshGroupMember[]> = {};
       // A group with a member that can't be expanded can't be checked as a whole
       const failedGroups = new Set<string>();
       const groupKey = (refreshGroup: string, timezone: string) => JSON.stringify([refreshGroup, timezone]);
@@ -917,8 +917,8 @@ export class RefreshScheduler {
             return;
           }
 
-          const key = preAggregations.refreshGroupSnapshotKey(description);
-          membersBySnapshot[key] = (membersBySnapshot[key] || []).concat([{
+          const key = preAggregations.refreshGroupVersionKey(description);
+          membersByGroup[key] = (membersByGroup[key] || []).concat([{
             preAggregation: description,
             partitions: refreshQueries.groupedPartitions[refreshQueries.groupedPartitions.length - 1] || [],
           }]);
@@ -928,7 +928,7 @@ export class RefreshScheduler {
         }
       })))));
 
-      await Promise.all(Object.entries(membersBySnapshot)
+      await Promise.all(Object.entries(membersByGroup)
         .filter(([, [{ preAggregation }]]) => (
           !failedGroups.has(groupKey(preAggregation.refreshGroup.id, preAggregation.timezone))
         ))

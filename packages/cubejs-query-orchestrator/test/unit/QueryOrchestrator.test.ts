@@ -677,20 +677,20 @@ describe('QueryOrchestrator', () => {
     // `every: 1 second`
     const watermarkQuery: QueryWithParams = ['SELECT max(loaded_at) FROM loads', [], { renewalThreshold: 1 }];
     const sourceQuery = 'SELECT * FROM orders FOR TIMESTAMP AS OF $1';
-    const sourceQueryBody = (requestId: string, groupVersion = 'v1'): TestQueryBody => ({
+    const sourceQueryBody = (requestId: string): TestQueryBody => ({
       query: sourceQuery,
       values: [watermarkParam('orders.etl')],
       watermarks: { 'orders.etl': watermarkQuery },
-      watermarkScope: { preAggregationsSchema: 'stb_pre_aggregations', refreshGroupVersions: { 'orders.etl': groupVersion } },
+      watermarkScope: { preAggregationsSchema: 'stb_pre_aggregations' },
       cacheMode: 'must-revalidate',
       // Past the result cache, which is keyed by the watermark the query reads
       forceNoCache: true,
       requestId,
     });
     // The value the source query ran with
-    const sourceValues = async (requestId: string, groupVersion?: string) => {
+    const sourceValues = async (requestId: string) => {
       mockDriver.executedValues = [];
-      await queryOrchestrator.fetchQuery(sourceQueryBody(requestId, groupVersion));
+      await queryOrchestrator.fetchQuery(sourceQueryBody(requestId));
       return mockDriver.executedValues.filter(q => q.query === sourceQuery).map(q => q.values);
     };
 
@@ -703,7 +703,7 @@ describe('QueryOrchestrator', () => {
       tableName: 'stb_pre_aggregations.orders_totals',
       loadSql: ['CREATE TABLE stb_pre_aggregations.orders_totals AS SELECT count(*) FROM orders', []],
       invalidateKeyQueries: [['SELECT 1', []]],
-      refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [watermarkQuery], version: 'v1' },
+      refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [watermarkQuery] },
     });
     await queryOrchestrator.getPreAggregations().loadAllPreAggregationsIfNeeded(partialMock<QueryBody>({
       query: 'SELECT 1', values: [], preAggregations: [preAggregation], requestId: 'build', scheduledRefresh: true,
@@ -718,10 +718,13 @@ describe('QueryOrchestrator', () => {
     mockDriver.loadedAt = '2024-02-01T00:00:00.000Z';
     await pausePromise(1100);
 
-    // A new version of the group has finished no refresh yet: it reads the current watermark
-    expect(await sourceValues('new version', 'v2')).toEqual([['2024-02-01T00:00:00.000Z']]);
     // The group reads the newer load only once it's refreshed for it
     expect(await sourceValues('recorded')).toEqual([['2024-01-01T00:00:00.000Z']]);
+    // Once the worker checks a changed group, whose new version has finished no refresh yet,
+    // the query reads the current watermark
+    const changed: PreAggregationDescription = { ...preAggregation, loadSql: ['CREATE TABLE stb_pre_aggregations.orders_totals AS SELECT sum(amount) FROM orders', []] };
+    await queryOrchestrator.getPreAggregations().updateRefreshGroupSnapshot([{ preAggregation: changed, partitions: [changed] }], 'changed');
+    expect(await sourceValues('new version')).toEqual([['2024-02-01T00:00:00.000Z']]);
   });
 
   test('non default data source query', async () => {

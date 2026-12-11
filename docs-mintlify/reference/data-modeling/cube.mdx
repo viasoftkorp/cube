@@ -706,13 +706,15 @@ as a new day or month, until it is built and checked for the group's recorded
 `watermark`. Once the group's `watermark` has returned a new value, a new
 partition is served only once the whole group is current for that value.
 
-Cube records one set of tables per group, version of the group (its members,
-their SQL and indexes, and the `sql` and `every` of its `watermark`), time zone,
+Cube records one set of tables per group, time zone,
 [`pre_aggregations_schema`](/reference/configuration/config#pre_aggregations_schema)
 and pre-aggregation orchestrator id (see
 [`context_to_pre_aggregation_orchestrator_id`](/reference/configuration/config#context_to_pre_aggregation_orchestrator_id)
-for where it comes from), so tenants whose group is built from different SQL get
-records of their own. When tenants' pre-aggregations are built from the same SQL
+for where it comes from). The record also belongs to a version of the group: the
+structure versions of its pre-aggregations and its `watermark`. When the refresh
+worker refreshes a changed group, such as one with a new member or SQL, it starts
+a new record, and queries read it from then on. A pre-aggregation whose structure
+doesn't match the record is served as if it weren't in a group. When tenants' pre-aggregations are built from the same SQL
 over different data, give each tenant its own `pre_aggregations_schema` or
 pre-aggregation orchestrator id: tenants that share both keep replacing each
 other's record, so their queries can mix tables refreshed at different times.

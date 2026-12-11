@@ -845,8 +845,8 @@ the group was current for, from the group's record (see
 [`refresh_groups`](/reference/data-modeling/cube#refresh_groups)). It reads the
 group's current watermark value instead when there's no record of the group
 for the query's time zone and `pre_aggregations_schema`: before the group
-finishes its first refresh, after a change that starts the group anew and until
-the group finishes a refresh again, after the group's record expires, and in a
+finishes its first refresh, after the refresh worker starts a new record for a
+changed group and until the group finishes a refresh again, after the group's record expires, and in a
 time zone the refresh worker doesn't refresh.
 
 <CodeGroup>

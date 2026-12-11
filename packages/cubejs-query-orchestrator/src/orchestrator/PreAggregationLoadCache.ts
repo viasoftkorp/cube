@@ -204,9 +204,9 @@ export class PreAggregationLoadCache {
    * load cache, as the tables are.
    */
   public async getRefreshGroupSnapshot(preAggregation: PreAggregationDescription): Promise<RefreshGroupSnapshot | null> {
-    const redisKey = this.preAggregations.refreshGroupSnapshotKey(preAggregation);
+    const redisKey = this.preAggregations.refreshGroupVersionKey(preAggregation);
     if (!this.refreshGroupSnapshots[redisKey]) {
-      this.refreshGroupSnapshots[redisKey] = this.preAggregations.getRefreshGroupSnapshot(redisKey).catch(e => {
+      this.refreshGroupSnapshots[redisKey] = this.preAggregations.getRefreshGroupSnapshot(preAggregation).catch(e => {
         delete this.refreshGroupSnapshots[redisKey];
         throw e;
       });

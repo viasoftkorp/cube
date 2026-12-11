@@ -39,7 +39,7 @@ describe('Refresh groups', () => {
     const [description] = query.preAggregations!.preAggregationsDescription();
 
     const groupKeyQuery = ['SELECT MAX(loaded_at) FROM etl_runs', [], { external: false, renewalThreshold: 10 }];
-    expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery], version: expect.any(String) });
+    expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery] });
     // Its SQL doesn't read the watermark, so a new one doesn't rebuild it: its own refresh keys decide
     expect(description.invalidateKeyQueries).not.toContainEqual(groupKeyQuery);
     expect(description.watermarks).toBeUndefined();
@@ -153,112 +153,6 @@ cubes:
       expect(query.watermarkQueries(params)).toEqual({ 'orders.etl': groupKeyQuery });
     });
 
-    it('versions the group by its pre-aggregations\' SQL and its watermark, the same for a query reading WATERMARK', async () => {
-      const versions = async (yaml: string) => {
-        const compilers = prepareYamlCompiler(yaml);
-        await compilers.compiler.compile();
-        const served = compilers.createQuery(PostgresQuery, {
-          measures: ['orders.count'],
-          timeDimensions: [{ dimension: 'orders.created_at', granularity: 'day' }],
-          timezone: 'UTC',
-        });
-        const [description] = served.preAggregations!.preAggregationsDescription();
-        // Not served by the rollup: reads the watermark of the snapshot the rollup is served from
-        const unserved = compilers.createQuery(PostgresQuery, { measures: ['orders.count'], dimensions: ['orders.created_at'], timezone: 'UTC' });
-        const { refreshGroupVersions } = unserved.watermarkScope(['orders.etl']);
-        expect(refreshGroupVersions).toEqual({ 'orders.etl': description.refreshGroup.version });
-        return description.refreshGroup.version;
-      };
-
-      const version = await versions(watermarkYaml);
-      // Another cube leaves the group's snapshots as they are
-      expect(await versions(`${watermarkYaml}
-  - name: customers
-    sql_table: customers
-    measures:
-      - name: count
-        type: count
-`)).toEqual(version);
-      // A new SQL of a pre-aggregation of the group, or of its watermark, starts it anew
-      expect(await versions(watermarkYaml.replace('FOR TIMESTAMP AS OF', 'FOR SYSTEM_TIME AS OF'))).not.toEqual(version);
-      expect(await versions(watermarkYaml.replace('FROM etl_runs', 'FROM etl_loads'))).not.toEqual(version);
-    });
-
-    it('versions the group per tenant whose security context renders its SQL, in any order', async () => {
-      const compilers = prepareCompiler({
-        fileName: 'main.js',
-        content: `
-          cube('orders', {
-            sql: \`SELECT * FROM orders WHERE tenant_id = \${SECURITY_CONTEXT.tenantId}\`,
-            refreshGroup: 'etl',
-            refreshGroups: [{ name: 'etl', watermark: { sql: 'SELECT MAX(loaded_at) FROM etl_runs' } }],
-            measures: { count: { type: 'count' } },
-            dimensions: { createdAt: { sql: 'created_at', type: 'time' } },
-            preAggregations: {
-              daily: { measures: [CUBE.count], timeDimension: CUBE.createdAt, granularity: 'day' },
-            },
-          });
-        `,
-      });
-      await compilers.compiler.compile();
-      // A refresh worker's query for the rollup, and an API query that reads WATERMARK of no table
-      const versionOf = (tenantId: string, served: boolean) => {
-        const options = { contextSymbols: { securityContext: { tenantId } }, timezone: 'UTC' };
-        if (served) {
-          const query = compilers.createQuery(PostgresQuery, {
-            ...options, measures: ['orders.count'], timeDimensions: [{ dimension: 'orders.createdAt', granularity: 'day' }],
-          });
-          return query.preAggregations!.preAggregationsDescription()[0].refreshGroup.version;
-        }
-        return compilers.createQuery(PostgresQuery, { ...options, measures: ['orders.count'] })
-          .refreshGroupVersion('orders.etl');
-      };
-
-      // The worker gets to tenant b first, the API to tenant a
-      const b = versionOf('b', true);
-      const a = versionOf('a', false);
-      expect(a).not.toEqual(b);
-      expect(versionOf('a', true)).toEqual(a);
-      expect(versionOf('b', false)).toEqual(b);
-      // Each new security context adds an entry, so they are kept in a bounded cache
-      const versionCache = compilers.compiler.compilerCache.getRefreshGroupVersionCacheInstance();
-      expect([...versionCache.values()]).toEqual(expect.arrayContaining([a, b]));
-      expect(versionCache.max).toBeGreaterThan(0);
-    });
-
-    it('versions the group once for all security contexts if no SQL of the model reads one', async () => {
-      const compilers = prepareCompiler({
-        fileName: 'main.js',
-        content: `
-          cube('orders', {
-            sql: 'SELECT * FROM orders',
-            refreshGroup: 'etl',
-            refreshGroups: [{ name: 'etl', watermark: { sql: 'SELECT MAX(loaded_at) FROM etl_runs' } }],
-            measures: { count: { type: 'count' } },
-            dimensions: {
-              tenantId: { sql: 'tenant_id', type: 'string' },
-              createdAt: { sql: 'created_at', type: 'time' },
-            },
-            preAggregations: {
-              daily: { measures: [CUBE.count], timeDimension: CUBE.createdAt, granularity: 'day' },
-            },
-            accessPolicy: [{
-              group: '*',
-              rowLevel: { filters: [{ member: 'tenantId', operator: 'equals', values: [securityContext.tenantId] }] },
-            }],
-          });
-        `,
-      });
-      await compilers.compiler.compile();
-      // Tokens of one tenant differ in when they were issued
-      const versions = [1, 2].map(iat => compilers.createQuery(PostgresQuery, {
-        contextSymbols: { securityContext: { tenantId: 'a', iat } }, timezone: 'UTC', measures: ['orders.count'],
-      }).refreshGroupVersion('orders.etl'));
-
-      expect(versions[1]).toEqual(versions[0]);
-      expect(compilers.compiler.compilerCache.getRefreshGroupVersionCacheInstance().size).toEqual(1);
-    });
-
     it('renders in the SQL and refresh keys of a pre-aggregation, which is in the cube\'s group', async () => {
       const compilers = prepareYamlCompiler(watermarkYaml);
       await compilers.compiler.compile();
@@ -270,7 +164,7 @@ cubes:
       });
       const [description] = query.preAggregations!.preAggregationsDescription();
 
-      expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery], version: expect.any(String) });
+      expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery] });
       expect(description.loadSql[1]).toContain('__cube_watermark__:orders.etl');
       expect(description.invalidateKeyQueries[0]).toEqual([
         'SELECT MAX(updated_at) FROM orders WHERE updated_at <= $1',
@@ -304,7 +198,7 @@ cubes:
         { external: false, renewalThreshold: 10 },
       ]]);
       expect(description.watermarks).toEqual({ 'orders.etl': groupKeyQuery });
-      expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery], version: expect.any(String) });
+      expect(description.refreshGroup).toEqual({ id: 'orders.etl', invalidateKeyQueries: [groupKeyQuery] });
     });
 
     it('versions a pre-aggregation out of the group with the watermark it reads', async () => {
