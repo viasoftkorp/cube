@@ -371,7 +371,23 @@ export class PreAggregations {
   protected preAggregationDescriptionsForRecursive(cube: string, foundPreAggregation: PreAggregationForDescription): FullPreAggregationDescription[] {
     const query = this.queryForSqlEvaluation(cube, foundPreAggregation);
     const descriptions = query !== this.query ? query.preAggregations.preAggregationsDescription() : [];
-    return descriptions.concat(this.preAggregationDescriptionFor(cube, foundPreAggregation, query));
+    return descriptions.concat(this.withWatermarksBuiltFrom(this.preAggregationDescriptionFor(cube, foundPreAggregation, query), descriptions));
+  }
+
+  /**
+   * A table built from the tables of `dependencies` holds their data, so it's rebuilt for a new
+   * watermark one of them is built with: its own SQL reads their tables, not WATERMARK.
+   */
+  protected withWatermarksBuiltFrom(
+    description: FullPreAggregationDescription,
+    dependencies: FullPreAggregationDescription[],
+  ): FullPreAggregationDescription {
+    const builtWithWatermarks = this.query.watermarkQueries(
+      ...dependencies.flatMap(d => [d.loadSql, d.sql].map(sqlAndParams => (sqlAndParams as unknown[] | undefined)?.[1] as unknown[] | undefined))
+    );
+    const missing = Object.values(builtWithWatermarks || {})
+      .filter(watermarkQuery => !description.invalidateKeyQueries.some((q: unknown) => R.equals(q, watermarkQuery)));
+    return missing.length ? { ...description, invalidateKeyQueries: description.invalidateKeyQueries.concat(missing) } : description;
   }
 
   protected queryForSqlEvaluation(cube: string, foundPreAggregation: PreAggregationForDescription): BaseQuery {

@@ -1027,7 +1027,7 @@ Object {
                 "type": "string",
               },
               "sql": Object {
-                "description": "SQL query returning the point the source data has reached, such as the time of its last load. A new value starts a new version of the group, and WATERMARK renders as the value the queried tables were built for",
+                "description": "SQL query returning the point the source data has reached, such as the time of its last load. WATERMARK renders as the value the queried tables were built for",
                 "items": Object {
                   "type": Array [
                     "string",

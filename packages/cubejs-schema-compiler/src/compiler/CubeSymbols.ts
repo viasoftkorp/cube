@@ -159,7 +159,7 @@ export type PreAggregationDefinition = PreAggregationDefinitionRollup;
  */
 export type RefreshGroupDefinition = {
   name: string;
-  /** Where the source data has reached: a new value starts a new version of the group */
+  /** Where the source data has reached: the group moves to a new value once every member is current for it */
   watermark: {
     sql: (...args: any[]) => string;
     every?: string;

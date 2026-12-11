@@ -202,6 +202,30 @@ cubes:
       expect(description.invalidateKeyQueries[description.invalidateKeyQueries.length - 1]).toEqual(groupKeyQuery);
     });
 
+    it('rebuilds a rollup for a new watermark of the original_sql it is built from', async () => {
+      const compilers = prepareYamlCompiler(watermarkYaml.replace(`    pre_aggregations:
+      - name: daily`, `    pre_aggregations:
+      - name: source
+        type: original_sql
+      - name: daily
+        use_original_sql_pre_aggregations: true`));
+      await compilers.compiler.compile();
+
+      const query = compilers.createQuery(PostgresQuery, {
+        measures: ['orders.count'],
+        timeDimensions: [{ dimension: 'orders.created_at', granularity: 'day' }],
+        timezone: 'UTC',
+      });
+      const descriptions = query.preAggregations!.preAggregationsDescription();
+      const rollup = descriptions.find(d => d.tableName.endsWith('orders_daily'))!;
+
+      expect(descriptions.map(d => d.tableName)).toEqual(['orders_source', 'orders_daily'].map(t => `stb_pre_aggregations.${t}`));
+      // Its SQL reads the source table, not WATERMARK
+      expect(rollup.loadSql[1]).not.toContain('__cube_watermark__:orders.etl');
+      expect(rollup.invalidateKeyQueries).toContainEqual(groupKeyQuery);
+      expect(rollup.invalidateKeyQueries.filter((q: unknown) => JSON.stringify(q) === JSON.stringify(groupKeyQuery))).toHaveLength(1);
+    });
+
     it('rebuilds a pre-aggregation whose refresh key alone reads WATERMARK when that key\'s value changes', async () => {
       const compilers = prepareYamlCompiler(watermarkYaml.replace(
         'sql: SELECT * FROM orders FOR TIMESTAMP AS OF {WATERMARK}',

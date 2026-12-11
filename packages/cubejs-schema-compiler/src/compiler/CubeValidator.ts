@@ -846,7 +846,7 @@ const RefreshGroupsSchema = Joi.array().items(Joi.object().keys({
   watermark: Joi.object().keys({
     sql: Joi.func().required().description(
       'SQL query returning the point the source data has reached, such as the time of its last load. ' +
-      'A new value starts a new version of the group, and WATERMARK renders as the value the queried tables were built for'
+      'WATERMARK renders as the value the queried tables were built for'
     ),
     every: everyInterval.description('How often the watermark query runs'),
   }).required().description(
