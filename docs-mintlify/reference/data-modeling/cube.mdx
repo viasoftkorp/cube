@@ -679,13 +679,13 @@ read the recorded tables as follows:
 - While the group's `watermark` keeps its value, a table rebuilt by its own
   refresh key is served from the end of the first check that finds its build
   finished.
-- Once the group's `watermark` changes, queries keep reading the tables
-  recorded for its previous value until every partition is current for the new
-  one.
+- Once the group's `watermark` returns a new value, queries keep reading the
+  tables recorded for its previous value until every partition is current for
+  the new one.
 
 Choose a `watermark` that changes less often than the rebuilds it causes take.
-If it changes again before every partition of the group is current for the same
-value, queries keep reading the tables recorded for an older value.
+If it returns another new value before every partition of the group is current
+for the same value, queries keep reading the tables recorded for an older value.
 
 Until the group has been fully refreshed once, queries read the latest tables of
 each of its pre-aggregations as usual, and `WATERMARK` reads the group's current
@@ -703,8 +703,8 @@ query results, with no error: a query over only such partitions returns no rows,
 and a query that also covers recorded partitions returns only their rows. This
 happens to a partition added since the group's tables were last recorded, such
 as a new day or month, until it is built and checked for the group's recorded
-`watermark`. Once the group's `watermark` has changed, a new partition
-is served only once the whole group is current for the new value.
+`watermark`. Once the group's `watermark` has returned a new value, a new
+partition is served only once the whole group is current for that value.
 
 Cube records one set of tables per group, version of the group (its members,
 their SQL and indexes, and the `sql` and `every` of its `watermark`), time zone,
