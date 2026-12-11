@@ -669,7 +669,8 @@ the refresh worker, Cube records which tables the group serves in the
 a minute). Builds through the
 [Orchestration API](/reference/orchestration-api) record them too, in the
 background after a request for the status of their jobs finds every job it asks
-about finished. Below, a *check* is either of these:
+about finished. Below, each of these recordings is called a *check*. Queries
+read the recorded tables as follows:
 
 - When every partition of every pre-aggregation of the group is current for
   the same value of the group's `watermark`, queries switch to all of these
