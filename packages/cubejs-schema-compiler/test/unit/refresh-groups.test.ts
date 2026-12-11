@@ -112,6 +112,32 @@ describe('Refresh groups', () => {
     ]);
   });
 
+  it('renders the watermark of a group once for the queries that render it alike', async () => {
+    class CountingQuery extends PostgresQuery {
+      public static renders: string[] = [];
+
+      protected renderRefreshGroupInvalidateKeyQueries(groupPath: string): unknown[][] {
+        CountingQuery.renders.push(groupPath);
+        return super.renderRefreshGroupInvalidateKeyQueries(groupPath);
+      }
+    }
+    const compilers = prepareYamlCompiler(ordersYaml('etl'));
+    await compilers.compiler.compile();
+
+    const descriptionOf = (granularity: string, timezone: string) => compilers.createQuery(CountingQuery, {
+      measures: ['orders.count'],
+      timeDimensions: [{ dimension: 'orders.created_at', granularity }],
+      timezone,
+    }).preAggregations!.preAggregationsDescription()[0];
+
+    const first = descriptionOf('day', 'UTC');
+    expect(descriptionOf('month', 'UTC').refreshGroup).toEqual(first.refreshGroup);
+    expect(CountingQuery.renders).toEqual(['orders.etl']);
+    // The SQL can render differently in another time zone
+    descriptionOf('day', 'America/Los_Angeles');
+    expect(CountingQuery.renders).toEqual(['orders.etl', 'orders.etl']);
+  });
+
   describe('WATERMARK', () => {
     const watermarkYaml = `
 cubes:

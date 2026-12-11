@@ -5636,24 +5636,46 @@ export class BaseQuery {
     return this.cacheValue(
       ['refreshGroupInvalidateKeyQueries', groupPath],
       () => {
-        const group = this.cubeEvaluator.refreshGroupByPath(groupPath);
-        if (!group) {
-          throw new UserError(`Refresh group '${groupPath}' is not defined`);
+        // Rendering takes a query of the group's cube, so it's kept for the compiled model, keyed
+        // by every option the watermark SQL renders differently with
+        const key = JSON.stringify([
+          groupPath,
+          this.options.queryFactory ? null : this.constructor.name,
+          this.options.timezone,
+          this.options.contextSymbols,
+          this.options.preAggregationsSchema,
+          this.options.cubeStorePreAggregationsSchema,
+          this.options.useOriginalSqlPreAggregationsInPreAggregation,
+          this.options.localRefreshKey,
+        ]);
+        const cache = this.compilerCache.getRefreshGroupQueriesCacheInstance();
+        let queries = cache.get(key);
+        if (!queries) {
+          queries = this.renderRefreshGroupInvalidateKeyQueries(groupPath);
+          cache.set(key, queries);
         }
-        const query = this.newSubQueryForCube(group.cube, { rowLimit: null, offset: null, preAggregationQuery: true });
-        const { watermark } = group;
-        const watermarkQuery = query.sqlRefreshKeyQuery(
-          query,
-          query.evaluateSymbolSqlWithContext(() => query.evaluateSql(group.cube, watermark.sql), { preAggregationQuery: true }),
-          watermark,
-        );
-        if ((watermarkQuery[1] as unknown[]).some(param => watermarkParamGroup(param))) {
-          throw new UserError(`The watermark of refresh group '${groupPath}' can't use WATERMARK`);
-        }
-        return [watermarkQuery];
+        return queries;
       },
       { cache: this.queryCache }
     );
+  }
+
+  protected renderRefreshGroupInvalidateKeyQueries(groupPath: string): unknown[][] {
+    const group = this.cubeEvaluator.refreshGroupByPath(groupPath);
+    if (!group) {
+      throw new UserError(`Refresh group '${groupPath}' is not defined`);
+    }
+    const query = this.newSubQueryForCube(group.cube, { rowLimit: null, offset: null, preAggregationQuery: true });
+    const { watermark } = group;
+    const watermarkQuery = query.sqlRefreshKeyQuery(
+      query,
+      query.evaluateSymbolSqlWithContext(() => query.evaluateSql(group.cube, watermark.sql), { preAggregationQuery: true }),
+      watermark,
+    );
+    if ((watermarkQuery[1] as unknown[]).some(param => watermarkParamGroup(param))) {
+      throw new UserError(`The watermark of refresh group '${groupPath}' can't use WATERMARK`);
+    }
+    return [watermarkQuery];
   }
 
   /**
