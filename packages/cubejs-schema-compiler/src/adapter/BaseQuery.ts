@@ -5722,11 +5722,11 @@ export class BaseQuery {
    */
   public refreshGroupVersion(groupPath: string): string {
     // Kept for the compiled model, so keyed by every option the group's SQL renders differently
-    // with: a model shared by tenants renders each one's security context and schema
+    // with: a model shared by tenants renders each one's schema, and security context if it reads it
     const key = crypto.createHash('md5').update(JSON.stringify([
       groupPath,
       this.options.timezone,
-      this.options.contextSymbols,
+      this.cubeEvaluator.readsSecurityContext() ? this.options.contextSymbols : undefined,
       this.options.preAggregationsSchema,
       this.options.cubeStorePreAggregationsSchema,
       this.options.useOriginalSqlPreAggregationsInPreAggregation,

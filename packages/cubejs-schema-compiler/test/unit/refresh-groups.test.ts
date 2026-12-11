@@ -226,6 +226,39 @@ cubes:
       expect(versionCache.max).toBeGreaterThan(0);
     });
 
+    it('versions the group once for all security contexts if no SQL of the model reads one', async () => {
+      const compilers = prepareCompiler({
+        fileName: 'main.js',
+        content: `
+          cube('orders', {
+            sql: 'SELECT * FROM orders',
+            refreshGroup: 'etl',
+            refreshGroups: [{ name: 'etl', watermark: { sql: 'SELECT MAX(loaded_at) FROM etl_runs' } }],
+            measures: { count: { type: 'count' } },
+            dimensions: {
+              tenantId: { sql: 'tenant_id', type: 'string' },
+              createdAt: { sql: 'created_at', type: 'time' },
+            },
+            preAggregations: {
+              daily: { measures: [CUBE.count], timeDimension: CUBE.createdAt, granularity: 'day' },
+            },
+            accessPolicy: [{
+              group: '*',
+              rowLevel: { filters: [{ member: 'tenantId', operator: 'equals', values: [securityContext.tenantId] }] },
+            }],
+          });
+        `,
+      });
+      await compilers.compiler.compile();
+      // Tokens of one tenant differ in when they were issued
+      const versions = [1, 2].map(iat => compilers.createQuery(PostgresQuery, {
+        contextSymbols: { securityContext: { tenantId: 'a', iat } }, timezone: 'UTC', measures: ['orders.count'],
+      }).refreshGroupVersion('orders.etl'));
+
+      expect(versions[1]).toEqual(versions[0]);
+      expect(compilers.compiler.compilerCache.getRefreshGroupVersionCacheInstance().size).toEqual(1);
+    });
+
     it('renders in the SQL and refresh keys of a pre-aggregation, which is in the cube\'s group', async () => {
       const compilers = prepareYamlCompiler(watermarkYaml);
       await compilers.compiler.compile();

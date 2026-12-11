@@ -3,6 +3,7 @@ import R from 'ramda';
 
 import {
   AccessPolicyDefinition,
+  CONTEXT_SYMBOLS,
   CubeDefinitionExtended,
   CubeRefreshKey,
   CubeSymbols,
@@ -363,6 +364,8 @@ export class CubeEvaluator extends CubeSymbols {
    */
   public relativeDateFilterCubes: Set<string> = new Set();
 
+  protected readsSecurityContextValue: boolean | undefined;
+
   public constructor(
     protected readonly cubeValidator: CubeValidator,
     protected readonly options: { internStrings?: boolean } = {},
@@ -372,6 +375,7 @@ export class CubeEvaluator extends CubeSymbols {
 
   public compile(cubes: any[], errorReporter: ErrorReporter) {
     this.relativeDateFilterCubes = new Set();
+    this.readsSecurityContextValue = undefined;
     super.compile(cubes, errorReporter);
     const validCubes = this.cubeList.filter(
       cube => this.cubeValidator.isCubeValid(cube) && !this.failedCubes.has(cube.name)
@@ -1338,6 +1342,34 @@ export class CubeEvaluator extends CubeSymbols {
   protected refreshGroupCubeFailed(path: string): boolean {
     const cubeName = path.substring(0, path.lastIndexOf('.'));
     return !this.evaluatedCubes[cubeName] && this.cubeList.some(cube => cube.name === cubeName);
+  }
+
+  /**
+   * Whether a function of a cube or view, other than of its access policies, takes the security
+   * context: if none does, the SQL of the model renders the same in every security context.
+   */
+  public readsSecurityContext(): boolean {
+    if (this.readsSecurityContextValue === undefined) {
+      const seen = new WeakSet<object>();
+      const reads = (value: unknown): boolean => {
+        if (typeof value === 'function') {
+          try {
+            return this.funcArguments(value)
+              .some(arg => CONTEXT_SYMBOLS[arg as keyof typeof CONTEXT_SYMBOLS] === 'securityContext');
+          } catch {
+            // A method the compiler adds, such as allDefinitions(): no symbol is resolved for it
+            return false;
+          }
+        }
+        if (!value || typeof value !== 'object' || seen.has(value)) {
+          return false;
+        }
+        seen.add(value);
+        return Object.entries(value).some(([key, v]) => key !== 'accessPolicy' && reads(v));
+      };
+      this.readsSecurityContextValue = this.cubeList.some(cube => reads(cube));
+    }
+    return this.readsSecurityContextValue;
   }
 
   public refreshGroupByPath(path: string): (RefreshGroupDefinition & { cube: string, id: string }) | undefined {
