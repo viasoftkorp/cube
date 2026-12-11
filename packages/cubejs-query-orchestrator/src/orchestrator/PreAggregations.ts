@@ -779,10 +779,11 @@ export class PreAggregations {
       if (snapshot) {
         // Written even when unchanged, as it expires once the scheduler stops writing it
         await this.setRefreshGroupSnapshot(first, snapshot);
-        // Tables only the replaced snapshot named are no longer kept
-        const previousTablesKey = existing && this.refreshGroupTablesKey(key, refreshGroupSnapshotTableNames(existing));
+        // The replaced snapshot's tables are kept only as long as a query that read it can use them
+        const previousTables = existing && refreshGroupSnapshotTableNames(existing);
+        const previousTablesKey = previousTables && this.refreshGroupTablesKey(key, previousTables);
         if (previousTablesKey && previousTablesKey !== this.refreshGroupTablesKey(key, refreshGroupSnapshotTableNames(snapshot))) {
-          await this.queryCache.getCacheDriver().remove(previousTablesKey);
+          await this.queryCache.getCacheDriver().set(previousTablesKey, previousTables, this.usedTablePersistTime);
         }
       }
 

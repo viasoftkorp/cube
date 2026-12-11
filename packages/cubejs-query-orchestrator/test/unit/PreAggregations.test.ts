@@ -6,6 +6,7 @@ import {
   timeSeries,
   QueryDateRange,
   watermarkParam,
+  getEnv,
 } from '@cubejs-backend/shared';
 import crypto from 'crypto';
 import type { DownloadTableData, TableStructure } from '@cubejs-backend/base-driver';
@@ -2593,13 +2594,18 @@ describe('PreAggregations', () => {
         values: null,
       }));
 
+      const sets = jest.spyOn(cacheDriver, 'set');
+
       try {
         await preAggregations.updateRefreshGroupSnapshot([{ preAggregation: daily, partitions: [daily] }], 'tables');
+        // The replaced snapshot's tables are kept only as long as a query that read it can use them
+        expect(sets).toHaveBeenCalledWith(expect.any(String), months.map(target), getEnv('dbQueryTimeout'));
       } finally {
         loadAll.mockRestore();
+        sets.mockRestore();
       }
-      // The replaced snapshot's tables are no longer kept
-      expect(await preAggregations.refreshGroupSnapshotTables()).toEqual(['stb_pre_aggregations.orders_daily_c_s_2']);
+      expect(await preAggregations.refreshGroupSnapshotTables())
+        .toEqual(expect.arrayContaining([...months.map(target), 'stb_pre_aggregations.orders_daily_c_s_2']));
     });
 
     // Another worker writes a snapshot while this update checks the partitions
