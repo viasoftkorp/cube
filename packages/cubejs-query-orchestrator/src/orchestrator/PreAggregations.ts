@@ -283,6 +283,9 @@ export type RefreshGroupSnapshot = {
   }>;
 };
 
+const refreshGroupSnapshotTableNames = (snapshot: RefreshGroupSnapshot): string[] => Object.values(snapshot.preAggregations)
+  .flatMap(({ partitions }) => partitions.map(partition => partition.targetTableName));
+
 const RefreshGroupKeyValues = {
   /**
    * The form Cube Store gives values back in, whatever the cache driver: values a driver returns
@@ -458,6 +461,9 @@ export class PreAggregations {
   // The values last written for a table, so each is written once per touch period
   protected readonly refreshGroupTableKeyTouchCache: LRUCache<string, string>;
 
+  // The tables of snapshots, by the key that names them for good
+  protected readonly refreshGroupTablesCache: LRUCache<string, string[]>;
+
   protected refreshActiveMarkedAt: number = 0;
 
   public constructor(
@@ -507,6 +513,7 @@ export class PreAggregations {
       allowStale: false,
       updateAgeOnGet: false
     });
+    this.refreshGroupTablesCache = new LRUCache({ max: 1024 });
   }
 
   protected tablesUsedRedisKey(tableName: string): string {
@@ -576,7 +583,20 @@ export class PreAggregations {
    * pass, and once it stops, the tables the snapshot names are no longer kept.
    */
   protected async setRefreshGroupSnapshot(key: string, snapshot: RefreshGroupSnapshot): Promise<void> {
-    await this.queryCache.getCacheDriver().set(key, snapshot, this.touchTablePersistTime);
+    const cacheDriver = this.queryCache.getCacheDriver();
+    const tables = refreshGroupSnapshotTableNames(snapshot);
+    // First and a minute longer, so a drop that can find the snapshot finds its tables
+    await cacheDriver.set(this.refreshGroupTablesKey(key, tables), tables, this.touchTablePersistTime + 60);
+    await cacheDriver.set(key, snapshot, this.touchTablePersistTime);
+  }
+
+  /**
+   * Named by the snapshot and its tables, so the list a key holds never changes, and dropping
+   * orphaned tables reads a snapshot's tables again only once they change.
+   */
+  protected refreshGroupTablesKey(snapshotKey: string, tables: string[]): string {
+    const hash = crypto.createHash('md5').update(JSON.stringify([snapshotKey, tables])).digest('hex');
+    return this.queryCache.getKey('SQL_PRE_AGGREGATIONS_REFRESH_GROUP_TABLES', hash);
   }
 
   protected refreshGroupTableKey(targetTableName: string): string {
@@ -627,10 +647,16 @@ export class PreAggregations {
    */
   public async refreshGroupSnapshotTables(): Promise<string[]> {
     const cacheDriver = this.queryCache.getCacheDriver();
-    const keys = await cacheDriver.keysStartingWith(this.queryCache.getKey('SQL_PRE_AGGREGATIONS_REFRESH_GROUP', ''));
-    const snapshots: (RefreshGroupSnapshot | null)[] = await Promise.all(keys.map(key => cacheDriver.get(key)));
-    return snapshots.flatMap(snapshot => Object.values(snapshot?.preAggregations || {})
-      .flatMap(({ partitions }) => partitions.map(partition => partition.targetTableName)));
+    const keys: string[] = await cacheDriver.keysStartingWith(this.queryCache.getKey('SQL_PRE_AGGREGATIONS_REFRESH_GROUP_TABLES', ''));
+    const lists = await Promise.all(keys.map(async key => {
+      let tables = this.refreshGroupTablesCache.get(key);
+      if (!tables) {
+        tables = await cacheDriver.get<string[]>(key) || [];
+        this.refreshGroupTablesCache.set(key, tables);
+      }
+      return tables;
+    }));
+    return lists.flat();
   }
 
   /**
@@ -738,6 +764,11 @@ export class PreAggregations {
       if (snapshot) {
         // Written even when unchanged, as it expires once the scheduler stops writing it
         await this.setRefreshGroupSnapshot(key, snapshot);
+        // Tables only the replaced snapshot named are no longer kept
+        const previousTablesKey = existing && this.refreshGroupTablesKey(key, refreshGroupSnapshotTableNames(existing));
+        if (previousTablesKey && previousTablesKey !== this.refreshGroupTablesKey(key, refreshGroupSnapshotTableNames(snapshot))) {
+          await this.queryCache.getCacheDriver().remove(previousTablesKey);
+        }
       }
 
       result = snapshot;

@@ -2560,6 +2560,39 @@ describe('PreAggregations', () => {
       expect((await query('v2')).values).toEqual(current.values);
     });
 
+    test('keeps the tables of each snapshot, read again only once they change', async () => {
+      const cacheDriver = queryCache!.getCacheDriver();
+      expect(await preAggregations.refreshGroupSnapshotTables()).toEqual(months.map(target));
+      const gets = jest.spyOn(cacheDriver, 'get');
+
+      try {
+        expect(await preAggregations.refreshGroupSnapshotTables()).toEqual(months.map(target));
+        expect(gets).not.toHaveBeenCalled();
+      } finally {
+        gets.mockRestore();
+      }
+
+      const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [['SELECT 1', []]] } });
+      const loadAll = jest.spyOn(preAggregations, 'loadAllPreAggregationsIfNeeded').mockImplementation(async ({ preAggregations: list }) => ({
+        preAggregationsTablesToTempTables: list.map(p => [p.tableName, {
+          targetTableName: `${p.tableName}_c_s_2`,
+          refreshKeyValues: [[{ refresh_key: 2 }]],
+          lastUpdatedAt: 2,
+          buildRangeEnd: '2024-01-28T23:59:59.999',
+          versionStatus: 'done',
+        }]),
+        values: null,
+      }));
+
+      try {
+        await preAggregations.updateRefreshGroupSnapshot([{ preAggregation: daily, partitions: [daily] }], 'tables');
+      } finally {
+        loadAll.mockRestore();
+      }
+      // The replaced snapshot's tables are no longer kept
+      expect(await preAggregations.refreshGroupSnapshotTables()).toEqual(['stb_pre_aggregations.orders_daily_c_s_2']);
+    });
+
     // Another worker writes a snapshot while this update checks the partitions
     const updateWithSnapshotWrittenMeanwhile = async (written: RefreshGroupSnapshot) => {
       const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [['SELECT 1', []]] } });

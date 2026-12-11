@@ -1281,7 +1281,7 @@ export class PreAggregationLoader {
 
       const refreshEndReached = this.preAggregations.dropPreAggregationsWithoutTouch &&
         await this.preAggregations.getRefreshEndReached();
-      const toSave = (
+      const toSave = new Set((
         refreshEndReached
           ? (await this.preAggregations.tablesUsed())
             .concat(await this.preAggregations.tablesTouched())
@@ -1293,10 +1293,10 @@ export class PreAggregationLoader {
       )
         // Queries read them until the refresh group moves on, newer versions or not
         .concat(await this.preAggregations.refreshGroupSnapshotTables())
-        .map(inClientSchema);
+        .map(inClientSchema));
       const toDrop = actualTables
         .map(t => `${schema}.${t.table_name || t.TABLE_NAME}`)
-        .filter(t => toSave.indexOf(t) === -1);
+        .filter(t => !toSave.has(t));
 
       await Promise.all(toDrop.map(table => saveCancelFn(client.dropTable(table, queryOptions))));
       this.logger('Dropping orphaned tables completed', {
