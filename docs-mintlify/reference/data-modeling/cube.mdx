@@ -713,11 +713,12 @@ and pre-aggregation orchestrator id (see
 for where it comes from). The record also belongs to a version of the group: the
 structure versions of its pre-aggregations and its `watermark`. When the refresh
 worker refreshes a changed group, such as one with a new member or SQL, it starts
-a new record, and queries read it from then on. A pre-aggregation whose structure
-doesn't match the record is served as if it weren't in a group. When tenants' pre-aggregations are built from the same SQL
-over different data, give each tenant its own `pre_aggregations_schema` or
-pre-aggregation orchestrator id: tenants that share both keep replacing each
-other's record, so their queries can mix tables refreshed at different times.
+a new record, and queries read it from then on. A pre-aggregation whose
+structure doesn't match the record is served as if it weren't in a group. When
+tenants' pre-aggregations are built from the same SQL over different data, give
+each tenant its own `pre_aggregations_schema` or pre-aggregation orchestrator
+id: tenants that share both keep replacing each other's record, so their queries
+can mix tables refreshed at different times.
 
 <CodeGroup>
 

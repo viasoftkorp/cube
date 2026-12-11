@@ -241,9 +241,6 @@ function publicUsedPreAggregations(
 }
 
 /**
- * The watermark scope of the pushed-down SQL: of every group its cube queries read.
- */
-/**
  * Descriptions the pushed-down SQL reads, one per table: a rollup read by several cube
  * queries has its name swapped in once, so one read over different periods is read whole.
  * Copies them, as a cube query's descriptions are shared through the SQL cache.
