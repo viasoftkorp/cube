@@ -2237,6 +2237,10 @@ describe('PreAggregations', () => {
 
   describe('loadFromRefreshGroupSnapshot', () => {
     class TestPreAggregations extends PreAggregations {
+      public static partitionRange(preAggregation: PreAggregationDescription, partitionTableName: string): QueryDateRange | undefined {
+        return super.partitionRange(preAggregation, partitionTableName);
+      }
+
       public async setRefreshGroupSnapshot(preAggregation: RefreshGroupKeyDescription, snapshot: RefreshGroupSnapshot): Promise<void> {
         return super.setRefreshGroupSnapshot(preAggregation, snapshot);
       }
@@ -2267,7 +2271,14 @@ describe('PreAggregations', () => {
 
       public async getVersionEntries(): Promise<VersionEntriesObj> {
         return {
-          versionEntries: this.existingTables.map(t => ({ table_name: t, content_version: 'c', structure_version: 's', last_updated_at: 1 })),
+          // Each table's build covers its month up to the 28th, and later months were built later
+          versionEntries: this.existingTables.map(t => ({
+            table_name: t,
+            content_version: 'c',
+            structure_version: 's',
+            last_updated_at: 1,
+            build_range_end: t.replace(/.*(\d{4})(\d{2})01$/, '$1-$2-28T23:59:59.999'),
+          })),
           byStructure: {},
           byContent: {},
           byTableName: {},
@@ -2281,10 +2292,12 @@ describe('PreAggregations', () => {
       tableName: 'stb_pre_aggregations.orders_daily',
       loadSql: ['CREATE TABLE stb_pre_aggregations.orders_daily AS SELECT 1', []],
       partitionGranularity: 'month',
+      timestampPrecision: 3,
       refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [] },
       ...overrides,
     });
-    const target = (month: string) => `stb_pre_aggregations.orders_daily${month.replace('-', '')}_c_s_1`;
+    const partition = (month: string) => `stb_pre_aggregations.orders_daily${month.replace('-', '')}01`;
+    const target = (month: string) => `${partition(month)}_c_s_1`;
 
     let preAggregations: TestPreAggregations;
     let loadCache: TestLoadCache;
@@ -2292,7 +2305,7 @@ describe('PreAggregations', () => {
     beforeEach(async () => {
       preAggregations = new TestPreAggregations('TEST', mockDriverFactory!, () => undefined, queryCache!, {});
       loadCache = new TestLoadCache(mockDriverFactory!, queryCache!, preAggregations, { dataSource: 'default' });
-      loadCache.existingTables = months.map(m => `stb_pre_aggregations.orders_daily${m.replace('-', '')}`);
+      loadCache.existingTables = months.map(partition);
       await preAggregations.setRefreshGroupSnapshot(description(), {
         refreshKeyValues: [[{ refresh_key: 1 }]],
         updatedAt: 1,
@@ -2300,13 +2313,7 @@ describe('PreAggregations', () => {
         preAggregations: {
           'stb_pre_aggregations.orders_daily': {
             structureVersion: getStructureVersion(description()),
-            partitions: months.map((m, i) => ({
-              tableName: `stb_pre_aggregations.orders_daily${m.replace('-', '')}`,
-              targetTableName: target(m),
-              buildRange: [`${m}-01T00:00:00.000`, `${m}-28T23:59:59.999`],
-              buildRangeEnd: `${m}-28T23:59:59.999`,
-              lastUpdatedAt: 1000 + i,
-            })),
+            tables: months.map(target),
           },
         },
       });
@@ -2348,6 +2355,18 @@ describe('PreAggregations', () => {
         loadCache,
       );
       expect(result?.targetTableName).toEqual(target('2024-02'));
+    });
+
+    test('takes the range of a partition from the date its table name ends with', () => {
+      const range = (partitionGranularity: string | undefined, suffix: string) => TestPreAggregations.partitionRange(
+        description({ partitionGranularity }),
+        `stb_pre_aggregations.orders_daily${suffix}`,
+      );
+      expect(range('month', '20240201')).toEqual(['2024-02-01T00:00:00.000', '2024-02-29T23:59:59.999']);
+      expect(range('week', '20240115')).toEqual(['2024-01-15T00:00:00.000', '2024-01-21T23:59:59.999']);
+      expect(range('hour', '2024011512')).toEqual(['2024-01-15T12:00:00.000', '2024-01-15T12:59:59.999']);
+      expect(range('minute', '202401151230')).toEqual(['2024-01-15T12:30:00.000', '2024-01-15T12:30:59.999']);
+      expect(range(undefined, '')).toBeUndefined();
     });
 
     test('falls back to the usual loading without any snapshot table', async () => {
@@ -2466,7 +2485,7 @@ describe('PreAggregations', () => {
         );
         expect(loadAll).toHaveBeenCalledTimes(1);
         expect(loadAll.mock.calls[0][0].preAggregations).toEqual([daily]);
-        expect(snapshot?.preAggregations['stb_pre_aggregations.orders_daily'].partitions.map(p => p.targetTableName))
+        expect(snapshot?.preAggregations['stb_pre_aggregations.orders_daily'].tables)
           .toEqual(['stb_pre_aggregations.orders_daily_c_s_1']);
         // A table the group serves keeps the record of its group key values
         expect(await preAggregations.getRefreshGroupTableKeyValues('stb_pre_aggregations.orders_daily_c_s_1'))
@@ -2511,7 +2530,7 @@ describe('PreAggregations', () => {
           'dates',
         );
         expect(snapshot?.refreshKeyValues).toEqual([[{ refresh_key: groupKey.toISOString() }]]);
-        expect(snapshot?.preAggregations['stb_pre_aggregations.orders_total'].partitions.map(p => p.targetTableName))
+        expect(snapshot?.preAggregations['stb_pre_aggregations.orders_total'].tables)
           .toEqual(['stb_pre_aggregations.orders_total_c_s_1']);
       } finally {
         loadAll.mockRestore();

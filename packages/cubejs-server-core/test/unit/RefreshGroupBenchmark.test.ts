@@ -222,7 +222,7 @@ benchmark('Refresh group benchmark', () => {
 
       if (withGroup) {
         const first = (await snapshot())!;
-        const partitions = Object.values(first.preAggregations).reduce((n, { partitions: p }) => n + p.length, 0);
+        const partitions = Object.values(first.preAggregations).reduce((n, { tables }) => n + tables.length, 0);
         expect(partitions).toEqual(PRE_AGGREGATIONS * PARTITIONS);
         result.snapshotBytes = Buffer.byteLength(JSON.stringify(first));
         start = performance.now();

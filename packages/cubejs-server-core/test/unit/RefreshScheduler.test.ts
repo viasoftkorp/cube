@@ -849,10 +849,7 @@ describe('Refresh Scheduler', () => {
       const sqlQuery = await compilerApi.getSql({ measures: ['Returns.count'], timezone: 'UTC' });
       return preAggregations.getRefreshGroupSnapshot(preAggregations.refreshGroupSnapshotKey(sqlQuery.preAggregations[0]));
     };
-    const snapshotTables = async () => R.map(
-      ({ partitions }) => partitions.map(p => p.targetTableName),
-      (await snapshot())!.preAggregations,
-    );
+    const snapshotTables = async () => R.map(({ tables }) => tables, (await snapshot())!.preAggregations);
 
     // Only tables that are built record their group key values, however many queries wait for a build
     const recordKeyValues = jest.spyOn(preAggregations, 'setRefreshGroupTableKeyValues');
@@ -1053,7 +1050,7 @@ describe('Refresh Scheduler', () => {
     // A changed structure enters the snapshot only once every partition is built for it. The
     // snapshot is recorded as if it were built for another structure, and a partition is missing.
     const cacheDriver = orchestratorApi.getQueryOrchestrator().getQueryCache().getCacheDriver();
-    const writeSnapshot = async (dailyEntry: { structureVersion: string, partitions: unknown[] } | null) => {
+    const writeSnapshot = async (dailyEntry: { structureVersion: string, tables: string[] } | null) => {
       const sqlQuery = await compilerApi.getSql({ measures: ['Returns.count'], timezone: 'UTC' });
       const current = (await snapshot())!;
       const { 'stb_pre_aggregations.orders_daily': _, ...others } = current.preAggregations;
@@ -1062,7 +1059,7 @@ describe('Refresh Scheduler', () => {
         preAggregations: dailyEntry ? { ...others, 'stb_pre_aggregations.orders_daily': dailyEntry } : others,
       }, 600);
     };
-    const oldStructure = { structureVersion: 'old', partitions: (await snapshot())!.preAggregations['stb_pre_aggregations.orders_daily'].partitions };
+    const oldStructure = { structureVersion: 'old', tables: (await snapshot())!.preAggregations['stb_pre_aggregations.orders_daily'].tables };
     await writeSnapshot(oldStructure);
     await mockDriver.dropTable(fourth['stb_pre_aggregations.orders_daily'][0]);
     mockDriver.shouldFailQuery = true;
@@ -1337,10 +1334,7 @@ cubes:
       const sqlQuery = await compilerApi.getSql(<NormalizedQuery>{ measures: ['Plain.count'], timezone: 'UTC' });
       return preAggregations.getRefreshGroupSnapshot(preAggregations.refreshGroupSnapshotKey(sqlQuery.preAggregations[0]));
     };
-    const snapshotTables = async () => R.map(
-      ({ partitions }) => partitions.map(p => p.targetTableName),
-      (await snapshot())!.preAggregations,
-    );
+    const snapshotTables = async () => R.map(({ tables }) => tables, (await snapshot())!.preAggregations);
     // Attempts, failed ones included
     const builds = (name: string) => mockDriver.createdTables.filter(t => t.tableName.startsWith(`stb_pre_aggregations.${name}`)).length;
 
@@ -1500,7 +1494,7 @@ cubes:
 
     const recorded = (await snapshot())!;
     expect(recorded.refreshKeyValues).toEqual([[{ refresh_key: 1 }]]);
-    expect(R.map(({ partitions }) => partitions.map(p => p.targetTableName).sort(), recorded.preAggregations)).toEqual({
+    expect(R.map(({ tables }) => [...tables].sort(), recorded.preAggregations)).toEqual({
       'stb_pre_aggregations.orders_daily': mockDriver.tables.filter(t => t.includes('orders_daily')).sort(),
       'stb_pre_aggregations.returns_total': mockDriver.tables.filter(t => t.includes('returns_total')),
     });

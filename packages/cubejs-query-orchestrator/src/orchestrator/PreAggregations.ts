@@ -255,16 +255,6 @@ export type RefreshGroupDescription = {
   version?: string;
 };
 
-export type RefreshGroupSnapshotPartition = {
-  /** The partition's table name, without its version */
-  tableName: string;
-  targetTableName: string;
-  /** Load range of the partition; unset for a pre-aggregation without partitions */
-  buildRange?: QueryDateRange;
-  buildRangeEnd?: string;
-  lastUpdatedAt: number;
-};
-
 /**
  * The tables a refresh group serves: the ones its pre-aggregations had when a refresh of all of
  * them last completed. Stored in the cache driver as the tables cache is.
@@ -279,12 +269,21 @@ export type RefreshGroupSnapshot = {
   preAggregations: Record<string, {
     /** Structure version of the pre-aggregation's description, before partitioning */
     structureVersion: string;
-    partitions: RefreshGroupSnapshotPartition[];
+    /**
+     * The table each partition is served from. Its version entry gives the rest, and its name
+     * the partition's range.
+     */
+    tables: string[];
   }>;
 };
 
 const refreshGroupSnapshotTableNames = (snapshot: RefreshGroupSnapshot): string[] => Object.values(snapshot.preAggregations)
-  .flatMap(({ partitions }) => partitions.map(partition => partition.targetTableName));
+  .flatMap(({ tables }) => tables);
+
+const partitionRangeCache = new LRUCache<string, QueryDateRange>({ max: 100000 });
+
+/** The partition a table is built for: its name without content, structure version and build time */
+const partitionTableNameOf = (targetTableName: string): string => targetTableName.split('_').slice(0, -3).join('_');
 
 const RefreshGroupKeyValues = {
   /**
@@ -710,17 +709,10 @@ export class PreAggregations {
           dryRun: true,
         });
         const [[, result]] = preAggregationsTablesToTempTables;
-        const partition = (built: Pick<LoadPreAggregationResult, 'targetTableName' | 'lastUpdatedAt' | 'buildRangeEnd'>) => (<RefreshGroupSnapshotPartition>{
-          tableName: target.tableName,
-          targetTableName: built.targetTableName,
-          buildRange: target.partitionGranularity ? [target.buildRangeStart, target.buildRangeEnd] : undefined,
-          buildRangeEnd: built.buildRangeEnd,
-          lastUpdatedAt: built.lastUpdatedAt,
-        });
         if (result.versionStatus === 'done') {
           const groupKeyValues = RefreshGroupKeyValues.normalize(result.refreshGroupKeyValues || []);
           await this.touchRefreshGroupTableKeyValues(result.targetTableName, groupKeyValues);
-          return { tableName: target.tableName, built: { groupKeyValues, partition: partition(result) } };
+          return { tableName: target.tableName, built: { groupKeyValues, table: result.targetTableName } };
         }
         // Its own refresh keys have changed since the newest table was last current
         const builtGroupKeyValues = result.latestBuilt &&
@@ -730,7 +722,7 @@ export class PreAggregations {
         }
         return {
           tableName: target.tableName,
-          built: builtGroupKeyValues ? { groupKeyValues: builtGroupKeyValues, partition: partition(result.latestBuilt) } : null,
+          built: builtGroupKeyValues ? { groupKeyValues: builtGroupKeyValues, table: result.latestBuilt!.targetTableName } : null,
         };
       }))),
     })));
@@ -763,15 +755,15 @@ export class PreAggregations {
             const sameStructure = previous?.structureVersion === structureVersion;
             const current = partitions.map(({ tableName, built }) => (
               built && R.equals(built.groupKeyValues, refreshKeyValues)
-                ? built.partition
-                : sameStructure && previous.partitions.find(p => p.tableName === tableName)
+                ? built.table
+                : sameStructure && previous.tables.find(table => partitionTableNameOf(table) === tableName)
             ));
             if (!sameStructure && !current.every(Boolean)) {
               // A structure change the group's version misses, such as output column types: it
               // enters once every partition is built, and until then queries load it as usual
               return previous ? [[preAggregation.tableName, previous]] : [];
             }
-            return [[preAggregation.tableName, { structureVersion, partitions: current.filter(Boolean) }]];
+            return [[preAggregation.tableName, { structureVersion, tables: current.filter(Boolean) as string[] }]];
           })),
         };
       }
@@ -813,6 +805,29 @@ export class PreAggregations {
   }
 
   /**
+   * The range of a partition, from the date its table name ends with: `20240101`, `2024010112`
+   * or `202401011230`. None for a pre-aggregation without partitions.
+   */
+  protected static partitionRange(preAggregation: PreAggregationDescription, partitionTableName: string): QueryDateRange | undefined {
+    const { partitionGranularity, timestampPrecision } = preAggregation;
+    const suffix = partitionTableName.substring(preAggregation.tableName.length);
+    const match = partitionGranularity && suffix.match(/^(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?$/);
+    if (!match) {
+      return undefined;
+    }
+    // Every query reads the ranges of the partitions it may union
+    const key = `${partitionGranularity}_${timestampPrecision}_${suffix}`;
+    let range = partitionRangeCache.get(key);
+    if (!range) {
+      const [, year, month, day, hour = '00', minute = '00'] = match;
+      const start = `${year}-${month}-${day}T${hour}:${minute}:00.000`;
+      [range] = PreAggregationPartitionRangeLoader.timeSeries(partitionGranularity, [start, start], timestampPrecision);
+      partitionRangeCache.set(key, range);
+    }
+    return range;
+  }
+
+  /**
    * `null` when the snapshot can't serve the pre-aggregation, so it loads as usual. A partition
    * the snapshot lacks, or whose table is gone, holds no data.
    */
@@ -827,18 +842,25 @@ export class PreAggregations {
     }
 
     const { versionEntries } = await loadCache.getVersionEntries(preAggregation);
-    const existingTables = new Set(versionEntries.map(e => PreAggregations.targetTableName(e)));
-    const partitions = entry.partitions.filter(p => existingTables.has(p.targetTableName));
+    const versionEntryByTable = new Map(versionEntries.map(e => [PreAggregations.targetTableName(e), e]));
+    const partitions = entry.tables.flatMap(targetTableName => {
+      const versionEntry = versionEntryByTable.get(targetTableName);
+      return versionEntry ? [{ targetTableName, versionEntry }] : [];
+    });
     if (!partitions.length) {
       return null;
     }
 
+    type Partition = typeof partitions[number];
     const partitionsFor = (dateRange?: QueryDateRange) => (
       preAggregation.partitionGranularity && dateRange
-        ? partitions.filter(p => !p.buildRange || (p.buildRange[0] <= dateRange[1] && p.buildRange[1] >= dateRange[0]))
+        ? partitions.filter(({ versionEntry }) => {
+          const range = PreAggregations.partitionRange(preAggregation, versionEntry.table_name);
+          return !range || (range[0] <= dateRange[1] && range[1] >= dateRange[0]);
+        })
         : partitions
     );
-    const targetTableNameFor = (selected: RefreshGroupSnapshotPartition[]) => {
+    const targetTableNameFor = (selected: Partition[]) => {
       if (!selected.length) {
         // A table of the same structure, so the query still runs
         return `(SELECT * FROM ${partitions[partitions.length - 1].targetTableName} WHERE 1 = 0)`;
@@ -860,8 +882,8 @@ export class PreAggregations {
     return {
       targetTableName: targetTableNameFor(selected),
       refreshKeyValues: [],
-      lastUpdatedAt: getLastUpdatedAtTimestamp(selected.map(p => p.lastUpdatedAt)),
-      buildRangeEnd: selected.length ? selected[selected.length - 1].buildRangeEnd : undefined,
+      lastUpdatedAt: getLastUpdatedAtTimestamp(selected.map(p => p.versionEntry.last_updated_at)),
+      buildRangeEnd: selected.length ? selected[selected.length - 1].versionEntry.build_range_end : undefined,
       isMultiTableUnion: selected.length !== 1,
       usageTargetTableNames,
     };
