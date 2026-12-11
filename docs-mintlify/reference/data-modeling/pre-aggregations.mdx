@@ -1180,8 +1180,9 @@ Because incremental refreshes generate their own SQL, you **must not** use the
 In the example below, it will refresh today's and the last 7 days of partitions
 once a day. Partitions before the `7 day` interval **will not** be refreshed
 once they are built unless the rollup SQL is changed or, when the
-pre-aggregation's SQL reads `WATERMARK`, the `watermark` of its
-[refresh group](/reference/data-modeling/cube#refresh_groups) changes.
+pre-aggregation's SQL reads `WATERMARK`, the `watermark` of the
+[refresh group](/reference/data-modeling/cube#refresh_groups) it reads
+changes.
 
 <CodeGroup>
 
