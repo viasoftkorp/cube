@@ -10,7 +10,7 @@ import {
 import crypto from 'crypto';
 import type { DownloadTableData, TableStructure } from '@cubejs-backend/base-driver';
 
-import { PreAggregationLoadCache, PreAggregationLoader, PreAggregationPartitionRangeLoader, PreAggregations, QueryCache, QueryCacheOptions, LocalCacheDriver, version, type DriverFactory, type LambdaQuery, type LoadPreAggregationResult, type RefreshGroupSnapshot, type VersionEntriesObj, getStructureVersion, type PreAggregationDescription, type PreAggregationsOptions, type PreAggregationTableToTempTable, type QueryBody, type QueryWithParams, type PreAggsPartitionRangeLoaderOpts, type PreAggregationLoaderOptions, type RefreshClient, type WatermarkQueries, type WatermarkValues, watermarkValueFromResult } from '../../src';
+import { PreAggregationLoadCache, PreAggregationLoader, PreAggregationPartitionRangeLoader, PreAggregations, QueryCache, QueryCacheOptions, LocalCacheDriver, version, type DriverFactory, type LambdaQuery, type LoadPreAggregationResult, type RefreshGroupSnapshot, type RefreshGroupKeyDescription, type VersionEntriesObj, getStructureVersion, type PreAggregationDescription, type PreAggregationsOptions, type PreAggregationTableToTempTable, type QueryBody, type QueryWithParams, type PreAggsPartitionRangeLoaderOpts, type PreAggregationLoaderOptions, type RefreshClient, type WatermarkQueries, type WatermarkValues, watermarkValueFromResult } from '../../src';
 import { evaluateLocalRefreshKey } from '../../src/orchestrator/utils';
 import { asDriver, partialMock, unusedDriverFactory } from './mocks';
 
@@ -2236,8 +2236,8 @@ describe('PreAggregations', () => {
 
   describe('loadFromRefreshGroupSnapshot', () => {
     class TestPreAggregations extends PreAggregations {
-      public async setRefreshGroupSnapshot(key: string, snapshot: RefreshGroupSnapshot): Promise<void> {
-        return super.setRefreshGroupSnapshot(key, snapshot);
+      public async setRefreshGroupSnapshot(preAggregation: RefreshGroupKeyDescription, snapshot: RefreshGroupSnapshot): Promise<void> {
+        return super.setRefreshGroupSnapshot(preAggregation, snapshot);
       }
 
       public isBuildDependency(list: PreAggregationDescription[], index: number): boolean {
@@ -2292,7 +2292,7 @@ describe('PreAggregations', () => {
       preAggregations = new TestPreAggregations('TEST', mockDriverFactory!, () => undefined, queryCache!, {});
       loadCache = new TestLoadCache(mockDriverFactory!, queryCache!, preAggregations, { dataSource: 'default' });
       loadCache.existingTables = months.map(m => `stb_pre_aggregations.orders_daily${m.replace('-', '')}`);
-      await preAggregations.setRefreshGroupSnapshot(preAggregations.refreshGroupSnapshotKey(description()), {
+      await preAggregations.setRefreshGroupSnapshot(description(), {
         refreshKeyValues: [[{ refresh_key: 1 }]],
         updatedAt: 1,
         checkedAt: 1,
@@ -2551,7 +2551,16 @@ describe('PreAggregations', () => {
         loadAll.mockRestore();
       }
 
-      const { values } = await query();
+      // Read without the snapshot, which names every table of the group
+      const gets = jest.spyOn(queryCache!.getCacheDriver(), 'get');
+      let values: unknown[];
+
+      try {
+        ({ values } = await query());
+        expect(gets).not.toHaveBeenCalledWith(preAggregations.refreshGroupSnapshotKey(daily));
+      } finally {
+        gets.mockRestore();
+      }
       expect(values).toEqual([watermarkValueFromResult(finished)]);
       expect(values).not.toEqual(current.values);
       expect(mockDriver!.executedQueries).toEqual([]);
@@ -2598,7 +2607,7 @@ describe('PreAggregations', () => {
       const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [['SELECT 1', []]] } });
       const key = preAggregations.refreshGroupSnapshotKey(daily);
       const loadAll = jest.spyOn(preAggregations, 'loadAllPreAggregationsIfNeeded').mockImplementation(async ({ preAggregations: list }) => {
-        await preAggregations.setRefreshGroupSnapshot(key, written);
+        await preAggregations.setRefreshGroupSnapshot(daily, written);
         return {
           preAggregationsTablesToTempTables: list.map(p => [p.tableName, {
             targetTableName: `${p.tableName}_c_s_1`,
