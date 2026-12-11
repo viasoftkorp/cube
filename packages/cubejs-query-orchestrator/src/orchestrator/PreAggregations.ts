@@ -273,6 +273,8 @@ export type RefreshGroupSnapshot = {
   /** Values of the group's refresh key the tables were refreshed for */
   refreshKeyValues: unknown[];
   updatedAt: number;
+  /** When the checks it is based on started */
+  checkedAt: number;
   /** By the table name of each pre-aggregation, without partition suffix or version */
   preAggregations: Record<string, {
     /** Structure version of the pre-aggregation's description, before partitioning */
@@ -644,7 +646,7 @@ export class PreAggregations {
     const [{ preAggregation: first }] = members;
     const key = this.refreshGroupSnapshotKey(first);
 
-    // Checks take a while: a snapshot another worker writes meanwhile is based on newer ones
+    // Checks take a while: a snapshot written meanwhile from checks that started later is kept
     const checkedAt = new Date().getTime();
     // The group's watermark as of now, which every check then reads: a pass that builds nothing
     // with it doesn't renew it
@@ -697,7 +699,7 @@ export class PreAggregations {
     // leaves it to the one holding the lock.
     await this.queryCache.withLock(key, 60, async () => {
       const existing = await this.getRefreshGroupSnapshot(key);
-      if (existing && existing.updatedAt > checkedAt) {
+      if (existing && existing.checkedAt > checkedAt) {
         result = existing;
         return;
       }
@@ -713,6 +715,7 @@ export class PreAggregations {
         snapshot = {
           refreshKeyValues,
           updatedAt: new Date().getTime(),
+          checkedAt,
           preAggregations: Object.fromEntries(resolved.flatMap(({ preAggregation, partitions }) => {
             const structureVersion = getStructureVersion(preAggregation);
             const previous = existing?.preAggregations[preAggregation.tableName];

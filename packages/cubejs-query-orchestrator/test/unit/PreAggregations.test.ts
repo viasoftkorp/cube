@@ -2295,6 +2295,7 @@ describe('PreAggregations', () => {
       await preAggregations.setRefreshGroupSnapshot(preAggregations.refreshGroupSnapshotKey(description()), {
         refreshKeyValues: [[{ refresh_key: 1 }]],
         updatedAt: 1,
+        checkedAt: 1,
         preAggregations: {
           'stb_pre_aggregations.orders_daily': {
             structureVersion: getStructureVersion(description()),
@@ -2559,14 +2560,12 @@ describe('PreAggregations', () => {
       expect((await query('v2')).values).toEqual(current.values);
     });
 
-    test('keeps a snapshot another worker wrote while the partitions were checked', async () => {
+    // Another worker writes a snapshot while this update checks the partitions
+    const updateWithSnapshotWrittenMeanwhile = async (written: RefreshGroupSnapshot) => {
       const daily = description({ refreshGroup: { id: 'orders.etl', invalidateKeyQueries: [['SELECT 1', []]] } });
       const key = preAggregations.refreshGroupSnapshotKey(daily);
-      const newer: RefreshGroupSnapshot = { refreshKeyValues: [[{ refresh_key: 3 }]], updatedAt: 0, preAggregations: {} };
       const loadAll = jest.spyOn(preAggregations, 'loadAllPreAggregationsIfNeeded').mockImplementation(async ({ preAggregations: list }) => {
-        // Another worker finishes its update meanwhile
-        newer.updatedAt = new Date().getTime() + 1;
-        await preAggregations.setRefreshGroupSnapshot(key, newer);
+        await preAggregations.setRefreshGroupSnapshot(key, written);
         return {
           preAggregationsTablesToTempTables: list.map(p => [p.tableName, {
             targetTableName: `${p.tableName}_c_s_1`,
@@ -2580,12 +2579,33 @@ describe('PreAggregations', () => {
       });
 
       try {
-        expect(await preAggregations.updateRefreshGroupSnapshot([{ preAggregation: daily, partitions: [daily] }], 'stale'))
-          .toEqual(newer);
-        expect(await preAggregations.getRefreshGroupSnapshot(key)).toEqual(newer);
+        return {
+          result: await preAggregations.updateRefreshGroupSnapshot([{ preAggregation: daily, partitions: [daily] }], 'stale'),
+          stored: await preAggregations.getRefreshGroupSnapshot(key),
+        };
       } finally {
         loadAll.mockRestore();
       }
+    };
+
+    test('keeps a snapshot another worker wrote from checks that started later', async () => {
+      const newer: RefreshGroupSnapshot = {
+        refreshKeyValues: [[{ refresh_key: 3 }]], updatedAt: 0, checkedAt: new Date().getTime() + 1000, preAggregations: {},
+      };
+      const { result, stored } = await updateWithSnapshotWrittenMeanwhile(newer);
+      expect(result).toEqual(newer);
+      expect(stored).toEqual(newer);
+    });
+
+    test('replaces a snapshot another worker wrote last from checks that started earlier', async () => {
+      // Written after this update started, from checks that started before it
+      const older: RefreshGroupSnapshot = {
+        refreshKeyValues: [[{ refresh_key: 1 }]], updatedAt: new Date().getTime() + 1000, checkedAt: 0, preAggregations: {},
+      };
+      const { result, stored } = await updateWithSnapshotWrittenMeanwhile(older);
+      expect(result).not.toEqual(older);
+      expect(Object.keys(result!.preAggregations)).toHaveLength(1);
+      expect(stored).toEqual(result);
     });
 
     test('tells a pre-aggregation a later one is built from', () => {
