@@ -651,9 +651,9 @@ that time; a cube whose pre-aggregations join the group only through their own
 `refresh_group` can't.
 
 A pre-aggregation of the group is refreshed when its own refresh key changes.
-The `watermark` works like a parameter: when it changes, the refresh worker
-checks every partition of the group with the new value, and rebuilds only the
-partitions it changes:
+When the group's `watermark` returns a new value, the refresh worker checks
+every partition of the group with that value and rebuilds only the partitions
+it changes:
 
 - Every partition of a pre-aggregation whose SQL reads
   [`WATERMARK`][ref-watermark], directly or through the `sql` or `sql_table` of
