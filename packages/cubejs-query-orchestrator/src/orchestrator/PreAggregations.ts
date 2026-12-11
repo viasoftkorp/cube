@@ -294,12 +294,12 @@ const RefreshGroupKeyValues = {
   normalize: (values: unknown[]): unknown[] => JSON.parse(JSON.stringify(values)),
 };
 
-/**
- * A pre-aggregation of a refresh group, as the refresh scheduler expands it.
- */
 /** What names the records of a refresh group's snapshot */
 export type RefreshGroupKeyDescription = Pick<PreAggregationDescription, 'refreshGroup' | 'timezone' | 'preAggregationsSchema' | 'sourcePreAggregationsSchema'>;
 
+/**
+ * A pre-aggregation of a refresh group, as the refresh scheduler expands it.
+ */
 export type RefreshGroupMember = {
   preAggregation: PreAggregationDescription;
   /**
