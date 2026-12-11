@@ -656,7 +656,8 @@ checks every partition of the group with the new value, and rebuilds only the
 partitions it changes:
 
 - Every partition of a pre-aggregation whose SQL reads
-  [`WATERMARK`][ref-watermark], including partitions outside an incremental
+  [`WATERMARK`][ref-watermark], directly or through the `sql` or `sql_table` of
+  its cube or of a cube it joins, including partitions outside an incremental
   pre-aggregation's
   [`update_window`](/reference/data-modeling/pre-aggregations#update_window).
 - A partition whose refresh key reads `WATERMARK` and returns a new value.
