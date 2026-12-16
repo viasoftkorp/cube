@@ -46,7 +46,7 @@ The operators depend on the member's data type:
 | --- | --- |
 | String | is, is not, contains, not contains, starts with, not starts with, ends with, not ends with, top, bottom, is null, is not null, is empty, is not empty |
 | Number | is, is not, greater than, greater than or equal, less than, less than or equal, between, top, bottom, is null, is not null |
-| Time | is, is not, after, after or on, before, before or on, between, in the month, not in the month, in the quarter, not in the quarter, in the year, not in the year, is null, is not null |
+| Time | is, is not, after, after or on, before, before or on, between, is null, is not null |
 | Boolean | is, is not, is null, is not null |
 
 <iframe
@@ -90,8 +90,12 @@ and `≤`. **top** and **bottom** are offered on dimensions only; see
   editor shows the stored bounds.
 - **is null**, **is not null**, **is empty** and **is not empty** take no
   value. Empty means the empty string, which is not null.
-- The period operators take any date in the period: **in the year** with
-  `2026-03-14` matches all of 2026.
+- **is** and **is not** also take a whole month, quarter or year. On the
+  **Fixed** tab, **Months**, **Quarters** and **Years**, beside **Dates**, pick
+  one, and the chip shows it, such as **is** · **November 2025**.
+  **between** picks a range of whole periods the same way. A report saved with
+  **in the month**, **in the quarter**, **in the year** or their **not** forms
+  opens as **is** or **is not** on that period.
 - A date is picked in a popover with a search field and the **Presets**,
   **Relative** and **Fixed** tabs. **between** picks a range, such as **Last
   month** or **Past 30 days**; its **Up to now** or **From now** box ends or
