@@ -97,7 +97,7 @@ While the setting is on, every date, month, quarter or year in which the filter'
 
 {/* TODO: screenshot — the Fixed tab in the dashboard builder with Only periods with data checked and the months with no rows greyed out in the month picker */}
 
-Cube finds the periods with one query each time a picker opens, grouping the dimension by the period the row is on. On a [faceted filter](#faceted-filters), the query is narrowed by the filter's sources, as its value list is. While it runs, nothing is greyed out. If it fails, or gives no answer within 30 seconds, a line reads *Couldn't check which periods have data.* with **Retry**. A dashboard refresh checks the periods again, so a month that gained rows can be picked after it.
+Each time a picker opens, Cube is asked which periods have data, by the period selected in the **Dates**, **Months**, **Quarters** and **Years** choices. On a [faceted filter](#faceted-filters), the query is narrowed by the filter's sources, as its value list is. While it runs, nothing is greyed out. If it fails, or gives no answer within 30 seconds, a line reads *Couldn't check which periods have data.* with **Retry**. As with a chart's query, Cube can answer from its cache, so reopening the picker can still grey out a month that just gained rows. A dashboard refresh makes Cube check the data again, and the month can be picked after it.
 
 The setting limits only what the picker offers: a default value you saved stays on the filter, even when its period has no rows.
 
