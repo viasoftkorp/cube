@@ -77,7 +77,9 @@ On `is`, `is not` and `between`, the **Fixed** tab opens with a row of four choi
 - On `is`, the filter matches the whole period you pick, and on `is not`, everything outside it. The filter shows the period, such as **November 2025**, **Q4 2025** or **2025**.
 - On `between`, **From** and **to** each pick a period, and the range runs from the first day of the **From** period to the last day of the **to** period: September 2025 to November 2025 is Sep 1 – Nov 30, 2025. **to** has every period before **From** disabled, and **From** every period after **to**. **Up to now** ends the range now, as it does on **Dates**.
 
-Switching the row keeps the period that holds the date you drafted: Nov 5, 2025 reads November 2025 on **Months** and 2025 on **Years**. Reopening the filter selects the period it holds. A `between` range is stored as its two dates, so reopening selects the largest of **Years**, **Quarters** and **Months** whose whole periods the range covers: Jan 1 – Mar 31, 2026 opens on **Quarters**, as Q1 2026 to Q1 2026, and any other range on **Dates**.
+{/* TODO: screenshot — a time filter's popover on the Fixed tab with Months selected in the Dates, Months, Quarters and Years row and the month picker open */}
+
+Switching the row keeps the period that holds the date you drafted: Nov 5, 2025 reads November 2025 on **Months** and 2025 on **Years**. Reopening the filter selects the period it holds. A `between` range is stored as its two dates, so reopening selects the largest of **Years**, **Quarters** and **Months** whose whole periods the range covers: Jan 1 – Mar 31, 2026 opens on **Quarters**, as Q1 2026 to Q1 2026. A range that doesn't start on the first day of a month and end on the last day of one opens on **Dates**.
 
 Switching the operator keeps the period too. `is` and `is not` trade the same period, `is` on November 2025 becomes `between` Nov 1 – Nov 30, 2025, and a `between` range that is exactly one whole month, quarter or year becomes `is` on that period. **Presets** and **Relative** stay as they are, and a pick there replaces the period.
 
@@ -89,6 +91,8 @@ In the dashboard builder, the **Fixed** tab of an `is` or `is not` filter has an
 
 While the setting is on, every date, month, quarter or year in which the filter's dimension has no rows is greyed out and can't be picked: in the dashboard builder, on the published dashboard and in embedded dashboards. A line under the row reads *Greyed periods have no data.*
 
+{/* TODO: screenshot — the Fixed tab in the dashboard builder with Only periods with data checked and the months with no rows greyed out in the month picker */}
+
 Cube finds the periods with one query each time a picker opens, grouping the dimension by the period the row is on. On a [faceted filter](#faceted-filters), the query is narrowed by the filter's sources, as its value list is. While it runs, the line reads *Checking which periods have data…* and nothing is greyed out. If it fails, or gives no answer within 30 seconds, the line reads *Couldn't check which periods have data.* with **Retry**. If the dimension has no rows at all, it reads *No periods have data.* A dashboard refresh checks the periods again, so a month that gained rows can be picked after it.
 
 The setting limits only what the picker offers: a default value you saved stays on the filter, even when its period has no rows.
@@ -97,11 +101,13 @@ The setting limits only what the picker offers: a default value you saved stays 
 
 A time filter's edit sidebar has **Allowed operators**, which lists the operators of the filter's menu, all checked. Its summary then reads **All operators**. Uncheck an operator to take it out of the filter's menu, in the dashboard builder, on the published dashboard and in embedded dashboards. The summary then names the operators left, such as **is, between**. The filter's own operator can't be unchecked: its row stays checked and disabled, with the tooltip *The filter's current operator*. To offer another operator in the dashboard builder, check it here first. String, number and boolean filters don't have the setting.
 
+{/* TODO: screenshot — a time filter's edit sidebar with the Allowed operators list open, is checked and the filter's own operator checked and disabled */}
+
 A filter left with one operator shows it on a disabled button, with the tooltip *Only this operator is allowed.* In the dashboard builder, the tooltip adds *Change it in the filter's settings.*
 
-`is` covers all of `is`: with only `is` allowed, viewers still pick dates, months, quarters and years, and the **Presets** and **Relative** tabs. To have viewers pick one whole month at a time, allow only `is`, set the filter to `is` on a month, and turn on [**Only periods with data**](#only-periods-with-data) if viewers should not pick empty months. A [default resolved from the data](#defaults-resolved-from-the-data) of **Last value** by **Month** then opens the filter on the latest month with data.
+Allowing `is` allows every kind of `is` value: dates, months, quarters and years on **Fixed**, and the values on **Presets** and **Relative**. So allowing only `is` stops viewers from picking a range, not a day. To have viewers pick a single period rather than a range, allow only `is` and set the filter to `is` on a month, so the picker opens on **Months**. Turn on [**Only periods with data**](#only-periods-with-data) to grey out empty months. A [default resolved from the data](#defaults-resolved-from-the-data) of **Last value** by **Month** then opens the filter on the latest month with data.
 
-A value whose operator the filter doesn't allow doesn't apply, and the filter shows its default value instead. That holds for a [link](/docs/explore-analyze/dashboards/widgets/control-values-in-links) such as `f_orders.created_at={"type":"between","value":["2025-01-01","2025-03-31"]}` on a filter that allows only `is`, and also for a value from a [parent control](/docs/explore-analyze/dashboards/widgets/parent-controls)'s preset, a scheduled delivery, a drill-through, an embedding application or the [dashboard agent][ref-dashboard-agent]. The agent leaves the filter as it is and tells the viewer which operators it allows. A parent control's **Set to** offers only the allowed operators. A link with `in_month`, `in_quarter` or `in_year` applies on a filter that allows `is`, because those are `is` on a period.
+A value whose operator the filter doesn't allow doesn't apply, and the filter shows its default value instead. That holds for a [link](/docs/explore-analyze/dashboards/widgets/control-values-in-links) such as `f_orders.created_at={"type":"between","value":["2025-01-01","2025-03-31"]}` on a filter that allows only `is`, and also for a value from a [parent control](/docs/explore-analyze/dashboards/widgets/parent-controls)'s preset, a dashboard delivery or alert, a drill-through or an embedding application. The [dashboard agent][ref-dashboard-agent] doesn't change such a filter: it leaves it as it is and tells the viewer which operators it allows. A parent control's **Set to** offers only the allowed operators. `in_month`, `in_quarter` and `in_year` count as `is`, and `not_in_month`, `not_in_quarter` and `not_in_year` as `is not`, so a link with one of them applies on a filter that allows `is` or `is not`, respectively.
 
 ## Top N and Bottom N
 
@@ -225,6 +231,8 @@ Until you pick a measure, the sidebar reads *Pick a measure — otherwise the sa
 
 A muted note right after the filter's title, on the same line, names the source of its default, such as *First value of Status*, *Max by Count* or, with a period, *Last value of Order date, by month*.
 
+{/* TODO: screenshot — a filter's edit sidebar with Default value on the First value phrase and its sort order dropdown, and the filter on the dashboard with the muted source note after its title */}
+
 The value is resolved for each viewer and never saved on the dashboard, so a published dashboard keeps following the data without being republished. A value set elsewhere still wins: a preset of a [parent control](/docs/explore-analyze/dashboards/widgets/parent-controls) that sets this filter to a value replaces the resolved one, and so does a filter value passed [in the URL](/docs/explore-analyze/dashboards/widgets/control-values-in-links), unless this filter is **Disabled**. The resolved value itself is never written into the URL.
 
 A parent control's preset set to [**Reset to default**](/docs/explore-analyze/dashboards/widgets/parent-controls#children) returns the filter to the value the data resolves to, as if the dashboard had just opened. One set to **Clear** does not:
@@ -245,6 +253,8 @@ When the data gives no value, the filter applies none: the note after its title 
 
 In the dashboard builder, clicking the warning icon opens the filter's settings, where you can pick another measure or option.
 
+{/* TODO: screenshot — a filter with a default resolved from the data showing No value applied and the warning icon on its title line */}
+
 #### By month, quarter or year
 
 On a time dimension, the phrase has a period dropdown: *Last value* ▾ *of Order date:* *Month* ▾ *in* *Natural* ▾ *order*, or *Max by* ▾ *Count* ▾ *of Order date:* *Month* ▾. It offers **Date**, the default, **Month**, **Quarter** and **Year**. With **Date**, the default is one value of the dimension, as described above. With a period, the lookup groups the dimension by that period, so the default is a whole month, quarter or year: **Last value** by **Month** is the last month the dimension has rows in, and **Max by** **Count** by **Month** is the month with the highest count. What the filter applies depends on its operator:
@@ -256,15 +266,13 @@ On a time dimension, the phrase has a period dropdown: *Last value* ▾ *of Orde
 | `between` | The period's first day to its last day, such as Nov 1 – Nov 30, 2025 |
 | `after`, `after or on`, `before`, `before or on` | A date, as with **Date**: the period dropdown is disabled on **Date**, and a note under the phrase reads *A month, quarter or year applies only to is, is not and between.* |
 
+{/* TODO: screenshot — a time filter's edit sidebar with Default value on the Last value phrase and its period dropdown open on Date, Month, Quarter and Year */}
+
 #### Changing a value the data picked
 
 Viewers can change a filter whose default is resolved from the data, as they can any other filter whose [visibility](/docs/explore-analyze/dashboards/widgets/controls#visibility) is **Visible**. Once they pick another value or clear it with ✕, the filter shows **Reset to default** (↩), which returns it to the value the data resolves to. A viewer's pick stays when the dashboard refreshes, and a [link](/docs/explore-analyze/dashboards/widgets/control-values-in-links) copied from the dashboard carries it.
 
 In the dashboard builder, picking a value in such a filter re-runs the charts and saves nothing: the filter keeps its **Default value**, and ↩ returns it to the resolved value. Changing its operator there is an edit of the filter, saved like any other, and the default is resolved again for the new operator.
-
-{/* TODO: screenshot — a filter's edit sidebar with Default value on the First value phrase and its sort order dropdown, and the filter on the dashboard with the muted source note after its title */}
-
-{/* TODO: screenshot — a filter with a default resolved from the data showing No value applied and the warning icon on its title line */}
 
 ## The value list
 
