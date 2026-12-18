@@ -79,14 +79,18 @@ click the members to open **Members**.
 To open a team space's action menu, click the arrow next to its name in the
 title, or right-click its card. The menu has:
 
+- **Set as start page**, or **Remove as start page** once it's set, which
+  anyone who can open the team space can use. See [Starting in a team
+  space](#start-page).
 - **Members** to add and change members.
-- **Edit space** to change the name and the description.
+- **Edit space** to change the name and the description, and, for admins, the
+  groups that start in the team space.
 - **Convert to folder**, see [Converting folders and team
   spaces](#converting-folders-and-team-spaces).
 - **Move** and **Delete**, which work as for [moving][ref-moving-folders] and
   [deleting][ref-deleting-folders] a folder.
 
-You need **Full access** to the team space for each of them.
+You need **Full access** to the team space for the rest.
 
 <Frame>
   <img className="block dark:hidden" src="https://lgo0ecceic.ucarecd.net/1a4dbb94-a9b8-49dd-b20e-02a75ec31515/-/format/auto/-/quality/smart/team-space-menu-light.png" alt="Finance team space with its action menu open under the arrow next to its name, listing Members, Edit space, Convert to folder, Move and Delete" />
@@ -116,6 +120,56 @@ first in both the open folder's results and **Everywhere else**.
   <img className="block dark:hidden" src="https://lgo0ecceic.ucarecd.net/ee03744b-b909-40bb-b4a3-af0c902bfa11/-/format/auto/-/quality/smart/team-spaces-search-light.png" alt="Workspace search for Market with the Marketing team space under Team spaces, above the Folders and Workbooks sections" />
   <img className="hidden dark:block" src="https://lgo0ecceic.ucarecd.net/650ca336-4fab-4f70-a889-28df578f85a2/-/format/auto/-/quality/smart/team-spaces-search-dark.png" alt="Workspace search for Market with the Marketing team space under Team spaces, above the Folders and Workbooks sections" />
 </Frame>
+
+## Starting in a team space {#start-page}
+
+A start page is the team space that opens when you click **Workspace** in the
+sidebar, so you and your team land where you work. Each deployment has its
+own. Without one, **Workspace** opens the workspace root. The **Workspace**
+link above a team space's title always opens the root.
+
+To make a team space your start page, open its action menu and select **Set
+as start page**. A home icon then shows next to its name, on its card and in
+its title. To stop opening it, select **Remove as start page**: **Workspace**
+then opens where your groups start, or the root. To always open the root, pick
+**Workspace** in [Preferences][ref-preferences-start-page], where you can also
+pick your start page for each deployment.
+
+{/* TODO: screenshot — a team space's action menu with Set as start page, and the home icon on its card */}
+
+### Setting a group's start page
+
+Admins can choose where a group's members start, so a whole team lands in its
+team space. A group starts in at most one team space in each deployment, and
+only in a team space it's a member of. You need **Full access** to the team
+space to open **Edit space**, and being an admin doesn't give it to you.
+
+1. Open the team space's action menu and select **Edit space**.
+2. Under **Start page for groups**, pick the groups. If a group already
+   starts in another team space, the picker names it. Picking the group moves
+   its start page here.
+3. Click **Save**.
+
+{/* TODO: screenshot — Edit space dialog with Start page for groups */}
+
+You can also set a group's start page for each deployment on the group's page
+in **Admin** → **User groups** (see [User groups][ref-group-start-pages]).
+Groups from your identity provider can have a start page, and [system
+groups][ref-system-groups] can't.
+
+### Which team space opens
+
+When you click **Workspace**, Cube opens:
+
+1. your own start page, if you set one;
+2. otherwise, the team space your groups start in;
+3. otherwise, the workspace root.
+
+Without your own start page, if your groups start in different team spaces,
+**Workspace** opens the root, and [Preferences][ref-preferences-start-page]
+shows a warning so you can choose. A start page
+you can no longer open, such as a deleted team space or one you lost access
+to, is skipped.
 
 ## Converting folders and team spaces
 
@@ -198,5 +252,8 @@ access changes (see [Moving content into folders][ref-moving]).
 [ref-how-inheritance]: /docs/organize-content/sharing#how-inheritance-works
 [ref-sharing-users]: /docs/organize-content/sharing#sharing-with-users-and-groups
 [ref-folder-visibility]: /docs/organize-content/sharing#folder-visibility
+[ref-preferences-start-page]: /docs/preferences#start-page
+[ref-group-start-pages]: /admin/users-and-permissions/user-groups#start-pages
+[ref-system-groups]: /admin/users-and-permissions/user-groups#system-groups
 [ref-agent-spaces]: /admin/ai/multi-agent#spaces
 [ref-creator-mode]: /embedding/iframe/creator-mode
