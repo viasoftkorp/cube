@@ -96,10 +96,14 @@ no payment method on file, you add one first.
 ## Control AI spend {#credits-and-limits}
 
 **Credits and limits** shows what pays for AI features and how far it can go:
-your plan's AI token allowance; on the on-demand payment plan, the AI token
-balance with **Buy more** and **Automatic top-up**; on a contract, your token
-packages; and the AI token budgets that pause AI usage. See [AI
-tokens][ref-ai-tokens] for each of them.
+
+- Your plan's AI token allowance.
+- On the on-demand payment plan, the AI token balance with **Buy more** and
+  **Automatic top-up**.
+- On a contract, your token packages.
+- The AI token budgets that pause AI usage.
+
+See [AI tokens][ref-ai-tokens] for each of them.
 
 ## See what you spend {#cost-and-usage}
 
@@ -120,9 +124,9 @@ left.
 
 Use **Cost explorer** to find what drives your spend. Choose a **Period** and a
 **Granularity** (**Daily** or **Monthly**), then **Group by** **Deployments**
-or **Services** to split the chart and the table. Narrow it down to some deployments or services
-under **Filters**. If your invoices show usage in CCUs, switch between **USD**
-and **CCU**.
+or **Services** to split the chart and the table. To narrow it down, select items
+in the **Deployments** and **Services** lists. If your invoices show usage in
+CCUs, switch between **USD** and **CCU**.
 
 <Frame>
   <img className="block dark:hidden" src="https://lgo0ecceic.ucarecd.net/50552f42-64ac-4d76-9ec8-eae8933e2a09/-/format/auto/-/quality/smart/billing-cost-explorer-light.png" alt="Cost explorer tab with spend by service over time and the Period, Granularity and Group by controls" />
@@ -133,9 +137,20 @@ For example, to find a deployment that never suspends, group by deployments
 with a daily granularity: its spend stays the same every day, weekends
 included.
 
+**Cost explorer** opens on the last 3 months, or on **Current contract** if
+you're a contract customer in the first year of your contract. **Current
+contract** covers spend since the contract's first day, so usage under an earlier
+contract isn't mixed in. After the first year, the **Period** list doesn't offer
+it, because a daily chart that long is hard to read. To see spend since the
+contract started, choose **Custom**, enter the dates, and set **Granularity** to
+**Monthly**.
+
+**AI usage** opens on the last 3 months for every customer. To compare the two
+tabs over the same dates, choose a **Period** on one of them: it applies to both.
+
 ### Read a monthly statement {#statements}
 
-**Statements** itemizes one month, which you choose under **Select period**.
+**Statements** itemizes one month, which you choose from the list above the table.
 Each row is a resource, such as a deployment or a Cube Store worker, with its
 usage, rate and amount, grouped by deployment and by account-wide resources.
 Click **Expand all** to open every group, or **Export CSV** to work with the
