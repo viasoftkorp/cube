@@ -189,7 +189,8 @@ Each environment has its own REST (JSON) API, GraphQL API, DAX API and MDX API
 endpoints, and its own SQL API database name. The SQL API host, user and
 password are the same for all environments of a deployment. Only users who can
 [manage the deployment's secrets][ref-custom-roles] see the password; others ask
-an admin for it. The Chat API endpoint belongs to the deployment and doesn't
+an admin for it. Nobody sees a user name or password that's [marked
+**Secret**][ref-secret-variables]. The Chat API endpoint belongs to the deployment and doesn't
 change with the environment.
 
 ### Find an environment's endpoints {#find-an-environments-endpoints}
@@ -297,7 +298,7 @@ upgrade offer on their tabs instead.
 - **SQL API**: what a BI tool needs to connect over the Postgres protocol:
   **Host**, **Port**, **Database**, **User** and **Password**, and a **Psql
   connection string** to test it from the terminal. If the tab shows no
-  credentials, see [Troubleshooting](#the-sql-api-tab-shows-no-credentials).
+  credentials, or only some of them, see [Troubleshooting](#troubleshooting).
   See the [SQL API][ref-sql-api].
 
   <Frame>
@@ -349,9 +350,21 @@ on **Enable SQL API** in [configuration flags][ref-config-flags]. If the tab sti
 no credentials, set the [`CUBEJS_SQL_USER`][ref-sql-user] and
 [`CUBEJS_SQL_PASSWORD`][ref-sql-password] [environment variables][ref-env-vars].
 
+### An API tab doesn't show the user name or password
+
+If the tab says that the user name or password is marked as a secret, its
+variable, such as `CUBEJS_SQL_PASSWORD`, is [marked
+**Secret**][ref-secret-variables], and nobody can see the value in Cube. Use the
+value you saved elsewhere. If you don't have it, set a new value in [**Settings →
+Environment variables**][ref-env-vars], then update it in every tool that
+connects with the old one.
+
+If the tab says that only some users see the password, ask an admin for it.
+
 [ref-dev-mode]: /docs/data-modeling/dev-mode
 [ref-dev-mode-scheduled-refresh]: /docs/data-modeling/dev-mode#scheduled-refresh
 [ref-env-vars]: /admin/deployment/settings#environment-variables
+[ref-secret-variables]: /admin/deployment/settings#keep-a-value-secret
 [ref-pin-version]: /admin/deployment/cube-version#auto-upgrade
 [ref-managed-versions]: /admin/deployment/cube-version#versions-that-cube-manages
 [ref-status]: /admin/deployment#deployment-status
