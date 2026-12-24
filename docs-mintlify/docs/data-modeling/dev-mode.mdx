@@ -545,10 +545,10 @@ Pick a branch to edit.
 
 ## Limitations
 
-- Cube can't link to the page for a new pull request if the repository is on
-  Bitbucket Cloud and connected over SSH, or on a self-managed host without
-  `gitlab` in its domain name. **Publish to …** is then disabled in the menu, or
-  the button reads **Pull request required**. Commit your changes to a shared
+- Cube can't link to the page for a new pull request if the repository is on a
+  self-managed host without `gitlab` in its domain name. If the deploy branch
+  requires a pull request, **Publish to …** is then disabled in the menu, or the
+  button reads **Pull request required**. Commit your changes to a shared
   branch, then create the pull request in your Git host.
 
 [ref-core-dev-mode]: /reference/configuration/environment-variables#cubejs_dev_mode
